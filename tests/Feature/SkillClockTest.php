@@ -415,11 +415,12 @@ class SkillClockTest extends TestCase
             ->assertRedirect(route('student.exams-instructions', ['type' => 'reading']));
     }
 
-    public function test_the_instructions_warn_that_the_clock_keeps_running(): void
+    public function test_the_instructions_page_carries_no_timer_note(): void
     {
+        // The school found the note confusing and asked for it to go.
         $this->actingAs($this->student, 'web')
             ->get(route('student.exams-instructions', ['type' => 'reading']))
             ->assertOk()
-            ->assertSee('keeps running even if you leave the page');
+            ->assertDontSee('keeps running even if you leave the page');
     }
 }

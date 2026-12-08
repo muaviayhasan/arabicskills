@@ -48,7 +48,7 @@
 
         </div>
         @if ($savedAudio)
-            <div class="mt-3">
+            <div class="mt-3" data-saved-answer>
                 <p class="mb-2">What you recorded before. It is kept unless you record again.</p>
                 <audio controlsList="nodownload noplaybackrate" controls src="{{ $savedAudio }}"></audio>
             </div>

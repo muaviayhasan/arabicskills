@@ -77,7 +77,7 @@
                                 <div class="mt-4 d-flex flex-wrap align-items-center"
                                     id="imagePreview_{{ $question->id }}"></div>
                                 @if ($savedPages)
-                                    <div class="mt-3">
+                                    <div class="mt-3" data-saved-answer>
                                         <p class="mb-2">What you handed in before. It is kept unless you upload again.</p>
                                         <div class="d-flex flex-wrap gap-2">
                                             @foreach ($savedPages as $page)

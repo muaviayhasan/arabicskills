@@ -297,8 +297,31 @@ function confirmAndSubmit({ formId, url, onSuccess }) {
         return;
     }
 
-    // ✅ Manual submit → confirmation (with unattempted question count)
+    // A student hands in an exam paper only once every question is answered,
+    // as on AIBT; the schools asked for the same rule here. Only a clock that
+    // has run out hands in an unfinished paper, and that path returned above.
+    // The device test is not an exam and keeps its warning.
     const counts = countUnattemptedQuestions(formId);
+    const mustAnswerAll = formId !== 'device_test_form';
+
+    if (mustAnswerAll && counts.unattempted > 0) {
+        const word = counts.unattempted === 1 ? 'question is' : 'questions are';
+
+        Swal.fire({
+            title: 'Please answer all questions',
+            html:
+                `<p class="mb-0"><strong>${counts.unattempted}</strong> of <strong>${counts.total}</strong> ${word} ` +
+                `not answered yet. You can submit once every question is answered.</p>`,
+            icon: 'warning',
+            confirmButtonText: 'Go to the question',
+            allowOutsideClick: false,
+        }).then(() => {
+            if (counts.firstUnanswered) {
+                counts.firstUnanswered.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        });
+        return;
+    }
 
     let title = 'Proceed to submit?';
     let html  = 'Once you submit, you will not be able to return.';
@@ -332,30 +355,40 @@ function confirmAndSubmit({ formId, url, onSuccess }) {
 /**
  * Count unattempted vs total questions in an exam form.
  * A question is identified by `name="answer[<id>][answer]"` (one or more inputs).
- * Returns { total, attempted, unattempted }.
+ * Returns { total, attempted, unattempted, firstUnanswered }, where
+ * firstUnanswered is the box of the first unanswered question on the page.
  */
 function countUnattemptedQuestions(formId) {
     const form = document.getElementById(formId);
-    if (!form) return { total: 0, attempted: 0, unattempted: 0 };
+    if (!form) return { total: 0, attempted: 0, unattempted: 0, firstUnanswered: null };
 
     const inputs = form.querySelectorAll('[name^="answer["][name*="][answer]"]');
     const groups = {};
+    // Object keys that look like numbers come back sorted, not in page order.
+    const order = [];
 
     inputs.forEach(el => {
         const m = el.name.match(/^answer\[(\d+)\]\[answer\]/);
         if (!m) return;
         const qid = m[1];
-        if (!groups[qid]) groups[qid] = [];
+        if (!groups[qid]) {
+            groups[qid] = [];
+            order.push(qid);
+        }
         groups[qid].push(el);
     });
 
     let total = 0;
     let attempted = 0;
+    let firstUnanswered = null;
 
-    Object.keys(groups).forEach(qid => {
+    order.forEach(qid => {
         total++;
         const els = groups[qid];
-        let hasAnswer = false;
+        const box = els[0].closest('.quiz-box');
+        // A reopened paper shows the recording or photos handed in before.
+        // They are kept unless replaced, so the question is answered.
+        let hasAnswer = !!(box && box.querySelector('[data-saved-answer]'));
 
         for (const el of els) {
             const tag  = el.tagName.toLowerCase();
@@ -376,10 +409,14 @@ function countUnattemptedQuestions(formId) {
             if (v && v !== '{}' && v !== '[]') { hasAnswer = true; break; }
         }
 
-        if (hasAnswer) attempted++;
+        if (hasAnswer) {
+            attempted++;
+        } else if (!firstUnanswered) {
+            firstUnanswered = box || els[0];
+        }
     });
 
-    return { total: total, attempted: attempted, unattempted: total - attempted };
+    return { total: total, attempted: attempted, unattempted: total - attempted, firstUnanswered: firstUnanswered };
 }
 
 
