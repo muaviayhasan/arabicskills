@@ -3,8 +3,7 @@
     <section class="quiz">
         <div class="container">
             <div class="row">
-                <form id="writing_exam" data-autosave-url="{{ route('student.exam-autosave', 'writing') }}"
-                    data-clock-url="{{ route('student.exam-clock', 'writing') }}">
+                <form id="writing_exam" data-autosave-url="{{ route('student.exam-autosave', 'writing') }}">
                     @csrf
                     <input type="text" name="exam_id" value="{{ $student_exam->id }}" hidden>
                     <div class="quiz-items">

@@ -3,16 +3,9 @@ document.addEventListener('DOMContentLoaded', function () {
     const placeholder = document.getElementById('timer-placeholder');
     if (!timer || !placeholder) return;
 
-    // How much time the server granted, when this page was built or when it
-    // last answered a report from the clock below.
-    let granted = parseInt(timer.dataset.remaining, 10);
-    // Milliseconds of open-page time counted against it since.
-    let counted = 0;
-    let lastLook = Date.now();
-    // The most a gap between two looks is charged, as on the server
-    // (ExamSkillStatus::MAX_UNSEEN_SECONDS): a laptop that slept with the
-    // paper open comes back to the time it had, not to an expired paper.
-    const MAX_UNSEEN_MS = 90 * 1000;
+    // How much time the server granted when this page was built.
+    const granted = parseInt(timer.dataset.remaining, 10);
+    const openedAt = Date.now();
     const originalParent = timer.parentNode;
     const originalNext = timer.nextSibling;
     const triggerOffset = timer.getBoundingClientRect().top + window.scrollY;
@@ -33,27 +26,11 @@ document.addEventListener('DOMContentLoaded', function () {
     // Elapsed time is used instead of an absolute end timestamp so that a
     // device whose clock is wrong cannot lengthen or shorten the exam.
     function remainingSeconds() {
-        const now = Date.now();
-        counted += Math.min(Math.max(now - lastLook, 0), MAX_UNSEEN_MS);
-        lastLook = now;
-
-        return Math.max(0, granted - Math.round(counted / 1000));
+        return Math.max(0, granted - Math.round((Date.now() - openedAt) / 1000));
     }
 
     let interval = null;
     let expired = false;
-
-    // The server keeps the clock, and pauses it while the student is away;
-    // each report below answers with the time it holds, and the countdown
-    // takes that up so the two never drift apart.
-    window.addEventListener('exam-clock-sync', function (e) {
-        if (expired || typeof e.detail !== 'number') return;
-
-        granted = e.detail;
-        counted = 0;
-        lastLook = Date.now();
-        paint();
-    });
 
     function paint() {
         const left = remainingSeconds();
@@ -109,79 +86,14 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 /*
- * The clock pauses while the student is away from the paper.
- *
- * The server keeps the time left. While this page is open it reports every 15
- * seconds, and once more as it is closed or left, and the server charges only
- * the time in between. A student who leaves at 38:00 and comes back ten
- * minutes later finds 38:00 still on the clock.
- */
-document.addEventListener('DOMContentLoaded', function () {
-    const form = document.querySelector('form[data-clock-url]');
-    if (!form) return;
-
-    const url = form.dataset.clockUrl;
-    const token = form.querySelector('[name="_token"]');
-    const examId = form.querySelector('[name="exam_id"]');
-    if (!url || !token || !examId) return;
-
-    let closed = false;
-
-    function report(leaving) {
-        // Once the paper is being handed in, the clock no longer matters.
-        if (closed || isSubmitting || isExpiring) return;
-
-        const body = new FormData();
-        body.append('_token', token.value);
-        body.append('exam_id', examId.value);
-        if (leaving === true) body.append('leaving', '1');
-
-        fetch(url, {
-            method: 'POST',
-            body: body,
-            credentials: 'same-origin',
-            // Lets the last report finish after the page has gone.
-            keepalive: leaving === true,
-            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        })
-            .then(function (response) {
-                if (response.status === 404 || response.status === 409) {
-                    // Handed in, or reopened elsewhere: nothing more to count.
-                    closed = true;
-                    return null;
-                }
-                return response.ok ? response.json() : null;
-            })
-            .then(function (data) {
-                if (leaving !== true && data && typeof data.remaining === 'number') {
-                    window.dispatchEvent(new CustomEvent('exam-clock-sync', { detail: data.remaining }));
-                }
-            })
-            .catch(function () {
-                // Offline for a moment. The next report catches up.
-            });
-    }
-
-    setInterval(() => report(false), 15000);
-
-    // Back on the tab: catch up at once rather than at the next report.
-    document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) report(false);
-    });
-    window.addEventListener('pagehide', () => report(true));
-    // Brought back by the browser's Back button without reloading.
-    window.addEventListener('pageshow', function (e) {
-        if (e.persisted) report(false);
-    });
-});
-
-/*
  * Answers are saved as the student works, not only when they press Submit.
  *
- * Nothing used to be written until Submit, so a student who stepped away came
- * back to a blank paper. Each change is now sent shortly after it is made,
- * and whatever is left goes as the page is hidden or closed, so coming back
- * opens the paper as it was left.
+ * The clock on a paper keeps running when the student leaves it, and nothing
+ * used to be written until Submit, so a student who stepped away came back to
+ * a blank paper, or to an expired one with nothing recorded. Each change is
+ * now sent shortly after it is made, and whatever is left goes as the page is
+ * hidden or closed. Coming back opens the paper as it was left, and a clock
+ * that runs out while the student is away hands in what was saved.
  *
  * Only questions that changed since the last confirmed save are sent. Photos
  * of handwritten pages and spoken recordings are too large to send on every

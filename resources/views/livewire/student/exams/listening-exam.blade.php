@@ -4,8 +4,7 @@
     <section class="quiz">
         <div class="container">
             <div class="row">
-                <form id="listening_exam" data-autosave-url="{{ route('student.exam-autosave', 'listening') }}"
-                    data-clock-url="{{ route('student.exam-clock', 'listening') }}">
+                <form id="listening_exam" data-autosave-url="{{ route('student.exam-autosave', 'listening') }}">
                     @csrf
                     <input type="text" name="exam_id" value="{{ $student_exam->id }}" hidden>
                     <h4 class="question my-4" tabindex="0">Listen the audio carefully and

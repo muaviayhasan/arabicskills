@@ -61,7 +61,7 @@ class ListeningExam extends Component
             return redirect()->route('student.exams')->with(['error' => 'Exam has no questions']);
         }
 
-        // The clock pauses while the student is away; see RunsSkillClock.
+        // The clock keeps running when the student leaves; see RunsSkillClock.
         if ($redirect = $this->startSkillClock($exam, 'listening')) {
             return $redirect;
         }
