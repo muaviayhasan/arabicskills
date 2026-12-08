@@ -174,9 +174,6 @@
                             $minutesLeft = $inProgress
                                 ? (int) ceil(\App\Support\ExamSkillStatus::secondsLeft($skillStatus) / 60)
                                 : null;
-                            $handedInByClock = $status === 'attempted' && ! empty($skillStatus['timed_out']);
-                            // Worked out for every skill at once in the component.
-                            $hasMissingAnswers = $missingAnswers[$activity] ?? false;
 
                             $art = $skillArt[$activity] ?? ['colour' => '#0b63ce', 'deep' => '#0848a0', 'icon' => 'fa-book-open', 'art' => null, 'w' => 338, 'h' => 222];
                             $english = $activityLabels[$activity] ?? ucfirst(str_replace('_', ' ', $activity));
@@ -276,20 +273,8 @@
                                         </p>
                                     @endif
 
-                                    @if ($handedInByClock)
-                                        <p class="ast-skill__note ast-skill__note--clock">
-                                            <i class="fa-solid fa-clock" aria-hidden="true"></i>
-                                            Time ran out, so your saved answers were handed in.
-                                        </p>
-                                    @endif
-
-                                    @if ($status === 'attempted' && $hasMissingAnswers)
-                                        <p class="ast-skill__note">
-                                            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-                                            Some questions were left unanswered.
-                                        </p>
-                                    @endif
-
+                                    {{-- A completed skill says Completed and nothing more: the
+                                         schools found notes under it confusing. --}}
                                     <span class="ast-skill__cta">
                                         @if ($inProgress)
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">أكمل الاختبار</span>

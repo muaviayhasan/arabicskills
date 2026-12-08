@@ -435,8 +435,11 @@ class SkillClockTest extends TestCase
         $this->actingAs($this->student, 'web')
             ->get(route('student.exams'))
             ->assertOk()
-            ->assertSee('your saved answers were handed in')
-            ->assertDontSee('Start Exam');
+            ->assertSee('Completed')
+            ->assertDontSee('Start Exam')
+            // A completed skill carries no notes: the schools found them confusing.
+            ->assertDontSee('your saved answers were handed in')
+            ->assertDontSee('Some questions were left unanswered');
 
         $this->assertSame('attempted', $this->readingStatus()['status']);
     }

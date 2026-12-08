@@ -300,9 +300,13 @@ function confirmAndSubmit({ formId, url, onSuccess }) {
     // A student hands in an exam paper only once every question is answered,
     // as on AIBT; the schools asked for the same rule here. Only a clock that
     // has run out hands in an unfinished paper, and that path returned above.
-    // The device test is not an exam and keeps its warning.
+    //
+    // Writing is the exception the schools asked for: a student may have
+    // nothing to write for a question, or for the whole paper, and hands it in
+    // with those left blank. Writing and the device test, which is not an
+    // exam, keep the warning instead, which lets them submit.
     const counts = countUnattemptedQuestions(formId);
-    const mustAnswerAll = formId !== 'device_test_form';
+    const mustAnswerAll = !['writing_exam', 'device_test_form'].includes(formId);
 
     if (mustAnswerAll && counts.unattempted > 0) {
         const word = counts.unattempted === 1 ? 'question is' : 'questions are';
