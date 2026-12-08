@@ -315,10 +315,16 @@ function confirmAndSubmit({ formId, url, onSuccess }) {
             icon: 'warning',
             confirmButtonText: 'Go to the question',
             allowOutsideClick: false,
+            // Left on, the dialog hands focus back to the Submit button as it
+            // closes, and the page jumps back down to it.
+            returnFocus: false,
         }).then(() => {
-            if (counts.firstUnanswered) {
-                counts.firstUnanswered.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
+            const box = counts.firstUnanswered;
+            if (!box) return;
+
+            box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            box.classList.add('needs-answer');
+            setTimeout(() => box.classList.remove('needs-answer'), 4000);
         });
         return;
     }

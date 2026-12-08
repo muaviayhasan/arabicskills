@@ -448,6 +448,13 @@ body {
   border-bottom: 2px solid rgb(190, 190, 190);
 }
 
+/* The question Submit sent the student back to, outlined for a moment. */
+.quiz-box.needs-answer {
+  outline: 3px solid #dc3545;
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
 .quiz .quiz-items .quiz-box .radio-btn h5 {
   padding: 20px 0px;
   font-size: 15px;
