@@ -11,7 +11,6 @@ use App\Models\Student;
 use App\Models\StudentExam;
 use App\Models\TakeExam;
 use App\Support\ExamSkillStatus;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -241,10 +240,9 @@ class ReopenVerificationTest extends TestCase
 
         $reopened = $this->attempt->fresh()->reading_status;
         $this->assertSame('unattempted', $reopened['status'] ?? null);
-        $this->assertTrue(
-            now()->lt(Carbon::parse($reopened['end_time'])),
-            'the new window should be in the future'
-        );
+        // The clock pauses while the student is away, so it is kept as the
+        // time left rather than as an end time.
+        $this->assertGreaterThan(0, $reopened['remaining_seconds'] ?? 0, 'the new clock should have time on it');
     }
 
     /**

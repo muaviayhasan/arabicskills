@@ -168,12 +168,12 @@
                             $skillStatus = $latestExam->{$activity . '_status'} ?? [];
                             $status = $skillStatus['status'] ?? 'unattempted';
                             $isClickable = $status === 'unattempted';
-                            // Opened and left: the status still says unattempted, but
-                            // the clock is running, and the card has to say so.
+                            // Opened and left without submitting: the status still says
+                            // unattempted, but the paper is waiting for the student, and
+                            // its clock is paused at the time they left it with.
                             $inProgress = \App\Support\ExamSkillStatus::isInProgress($skillStatus);
-                            $minutesLeft = $inProgress
-                                ? (int) ceil(\App\Support\ExamSkillStatus::secondsLeft($skillStatus) / 60)
-                                : null;
+                            $secondsLeft = $inProgress ? \App\Support\ExamSkillStatus::secondsLeft($skillStatus) : 0;
+                            $timeLeft = sprintf('%02d:%02d', intdiv($secondsLeft, 60), $secondsLeft % 60);
                             $handedInByClock = $status === 'attempted' && ! empty($skillStatus['timed_out']);
                             // Worked out for every skill at once in the component.
                             $hasMissingAnswers = $missingAnswers[$activity] ?? false;
@@ -192,14 +192,14 @@
                             $statusLabel = match (true) {
                                 $status === 'attempted' => 'Completed',
                                 $status === 'expired' => 'Time ran out',
-                                $inProgress => 'In progress',
+                                $inProgress => 'Waiting for you to submit',
                                 default => 'Not started',
                             };
 
                             $statusIcon = match (true) {
                                 $status === 'attempted' => 'fa-circle-check',
                                 $status === 'expired' => 'fa-circle-xmark',
-                                $inProgress => 'fa-hourglass-half',
+                                $inProgress => 'fa-circle-pause',
                                 default => 'fa-circle-dot',
                             };
                         @endphp
@@ -271,7 +271,7 @@
                                     @if ($inProgress)
                                         <p class="ast-skill__note ast-skill__note--clock">
                                             <i class="fa-solid fa-clock" aria-hidden="true"></i>
-                                            The timer is still running: {{ $minutesLeft }} {{ $minutesLeft === 1 ? 'minute' : 'minutes' }} left.
+                                            Time left: {{ $timeLeft }}
                                         </p>
                                     @endif
 

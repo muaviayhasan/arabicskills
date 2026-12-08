@@ -3,7 +3,7 @@
     <section class="quiz">
         <div class="container">
             <div class="row">
-                <form id="speaking_exam">
+                <form id="speaking_exam" data-clock-url="{{ route('student.exam-clock', 'speaking') }}">
 
                     @csrf
                     <input type="text" name="exam_id" value="{{ $student_exam->id }}" hidden>

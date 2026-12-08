@@ -11,22 +11,22 @@ use Illuminate\Routing\Redirector;
 /**
  * The clock every skill paper runs on.
  *
- * It starts the first time the student opens the skill and does not stop:
- * leaving the page, closing the browser or losing the connection all leave it
- * running. A clock that paused would let a student step away, look the
- * answers up and come back to the time they left, and the server cannot tell
- * a flat battery from a deliberate exit.
+ * It counts only the time the paper is open. A student who leaves at 38:00
+ * and comes back ten minutes later finds 38:00 still on the clock, as the
+ * schools asked: the page reports to the server while it is open and once
+ * more as it is left, and the time in between is not charged. A page that
+ * goes without saying so, from a flat battery or a crash, is charged at most
+ * ExamSkillStatus::MAX_UNSEEN_SECONDS.
  *
- * What the student keeps is their work. Answers are saved as they go, so
- * coming back while time remains opens the paper as they left it, and a clock
- * that runs out while they are away hands in what was saved.
+ * Answers are saved as the student goes, so coming back opens the paper as
+ * they left it.
  *
  * Expects the component to have $student_exam, $time and $remainingSeconds.
  */
 trait RunsSkillClock
 {
     /**
-     * Start the skill's clock on the first visit, or pick it up where it is.
+     * Start the skill's clock on the first visit, or pick it up where it was.
      *
      * @return Redirector|RedirectResponse|null a redirect when the student
      *                                          cannot sit the skill, null when
@@ -41,11 +41,13 @@ trait RunsSkillClock
             return redirect()->route('student.exams')->with(['error' => 'You have attempted this exam before']);
         }
 
+        // A paper whose time was used up, but whose page was closed before it
+        // could hand it in.
         $closedAs = ExamSkillStatus::closeLapsed($this->student_exam, $column);
 
         if ($closedAs === 'attempted') {
             return redirect()->route('student.exams')->with([
-                'error' => 'Your time for this part ran out while you were away. The answers you had saved have been handed in.',
+                'error' => 'Your time for this part has run out. The answers you had saved have been handed in.',
             ]);
         }
 
@@ -55,15 +57,17 @@ trait RunsSkillClock
             ]);
         }
 
-        if (! isset($time['start_time'], $time['end_time'])) {
+        if (ExamSkillStatus::isOpened($time)) {
+            // Coming back: the time away is not charged.
+            $time = ExamSkillStatus::tick($time, false);
+        } else {
             $parts = explode(':', (string) $exam->{$skill.'_time'});
             $now = Carbon::now();
 
             $time['start_time'] = $now->format('Y-m-d H:i:s');
-            $time['end_time'] = $now->copy()
-                ->addHours((int) ($parts[0] ?? 0))
-                ->addMinutes((int) ($parts[1] ?? 0))
-                ->format('Y-m-d H:i:s');
+            $time['remaining_seconds'] = (int) ($parts[0] ?? 0) * 3600 + (int) ($parts[1] ?? 0) * 60;
+            $time['last_seen_at'] = $now->format('Y-m-d H:i:s');
+            $time['away'] = false;
         }
 
         $time['status'] = 'unattempted';
@@ -72,10 +76,8 @@ trait RunsSkillClock
         $this->student_exam->{$column} = $time;
         $this->student_exam->save();
 
-        // Kept as strings. These used to be turned into Carbon objects here,
-        // and a paper that timed out on the page stored them that way.
         $this->time = $time;
-        $this->remainingSeconds = ExamSkillStatus::secondsLeft($time);
+        $this->remainingSeconds = $time['remaining_seconds'];
 
         return null;
     }

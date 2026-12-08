@@ -196,14 +196,67 @@ class TakeExamController extends Controller
     }
 
     /**
+     * Keep a skill's clock up to date while its paper is open.
+     *
+     * The clock only counts the time the paper is open. The page reports here
+     * every few seconds, and once more as it is left, so the time a student
+     * spends away is never charged. Answers with the time left, so the page's
+     * own countdown stays in step with the server's.
+     */
+    public function clock(Request $request, string $skill): JsonResponse
+    {
+        $column = ExamSkillStatus::CLOCKED_SKILLS[$skill] ?? null;
+
+        if ($column === null) {
+            return response()->json(['message' => 'Not found.'], 404);
+        }
+
+        $attempt = $this->resolveAttempt($request);
+
+        if ($attempt === null) {
+            return response()->json(['message' => 'This exam is no longer open.'], 404);
+        }
+
+        try {
+            $left = DB::transaction(function () use ($request, $attempt, $column): ?int {
+                $locked = StudentExam::query()->whereKey($attempt->id)->lockForUpdate()->first();
+                $status = $locked->{$column} ?? [];
+
+                if (($status['status'] ?? 'unattempted') !== 'unattempted' || ! ExamSkillStatus::isOpened($status)) {
+                    return null;
+                }
+
+                $status = ExamSkillStatus::tick($status, $request->boolean('leaving'));
+
+                $locked->{$column} = $status;
+                $locked->save();
+
+                return $status['remaining_seconds'];
+            });
+        } catch (\Throwable $e) {
+            Log::warning('Exam clock update failed', [
+                'student_exam_id' => $attempt->id,
+                'skill' => $column,
+                'exception' => $e,
+            ]);
+
+            return response()->json(['message' => 'The clock could not be updated just now.'], 500);
+        }
+
+        if ($left === null) {
+            return response()->json(['message' => 'This part is not open.'], 409);
+        }
+
+        return response()->json(['remaining' => $left]);
+    }
+
+    /**
      * Save the answers a student has given so far, without handing the paper in.
      *
-     * The clock on a skill keeps running when the student leaves the page, and
-     * nothing used to be written until they pressed Submit, so a student who
-     * stepped away came back to a blank paper, or to an expired one with
-     * nothing recorded. The page now sends each answer shortly after it
-     * changes, so coming back opens the paper as it was left, and a clock that
-     * runs out while the student is away hands in what was saved.
+     * Nothing used to be written until the student pressed Submit, so a
+     * student who stepped away came back to a blank paper. The page now sends
+     * each answer shortly after it changes, so coming back opens the paper as
+     * it was left, and a paper whose time runs out hands in what was saved.
      *
      * Photos of handwritten pages and spoken recordings are not saved here:
      * they are too large to send on every change, and still go with the submit.

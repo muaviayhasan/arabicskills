@@ -99,8 +99,10 @@
             $marks = collect(optional($student_exam->Result)->{$skillKey . '_marks'})->sum();
             $submittedAt = $this->getSkillSubmittedAt($skillKey, $st);
             $startedAt = $this->formatSkillDate($st['start_time'] ?? null);
-            $windowEndsAt = $this->formatSkillDate($st['end_time'] ?? null);
+            // Papers opened since the clock pauses have no fixed end time.
+            $windowEndsAt = $this->formatSkillDate($st['end_time'] ?? $st['closed_at'] ?? null);
             $deviceIp = $this->getSkillDeviceIp($st);
+            $secondsLeft = \App\Support\ExamSkillStatus::isInProgress($st) ? \App\Support\ExamSkillStatus::secondsLeft($st) : null;
         @endphp
         <div class="admin-skill-card">
             <div class="skill-card-header">
@@ -113,6 +115,12 @@
                         <div class="col-sm-6 col-md-4">
                             <small class="text-muted d-block">Started</small>
                             <span>{{ $startedAt }}</span>
+                        </div>
+                    @endif
+                    @if ($secondsLeft !== null)
+                        <div class="col-sm-6 col-md-4">
+                            <small class="text-muted d-block">Time left (paused while the student is away)</small>
+                            <span>{{ sprintf('%02d:%02d', intdiv($secondsLeft, 60), $secondsLeft % 60) }}</span>
                         </div>
                     @endif
                     @if ($submittedAt && $status === 'attempted')

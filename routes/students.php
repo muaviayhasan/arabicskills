@@ -62,6 +62,11 @@ Route::middleware(['auth:web'])->prefix('/student')->group(function () {
         Route::post('/exams/{skill}/autosave', 'autosave')
             ->whereIn('skill', array_keys(ExamSkillStatus::AUTOSAVED_SKILLS))
             ->name('student.exam-autosave');
+
+        // The open paper reports here, so the clock only counts time on it.
+        Route::post('/exams/{skill}/clock', 'clock')
+            ->whereIn('skill', array_keys(ExamSkillStatus::CLOCKED_SKILLS))
+            ->name('student.exam-clock');
     });
     
     Route::post('/device-test/submit', [\App\Http\Controllers\DeviceTestController::class, 'submitTest'])->name('student.device-test.submit');
