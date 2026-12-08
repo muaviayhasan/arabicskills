@@ -165,8 +165,16 @@
                                 continue;
                             }
 
-                            $status = $latestExam->{$activity . '_status'}['status'] ?? 'unattempted';
+                            $skillStatus = $latestExam->{$activity . '_status'} ?? [];
+                            $status = $skillStatus['status'] ?? 'unattempted';
                             $isClickable = $status === 'unattempted';
+                            // Opened and left: the status still says unattempted, but
+                            // the clock is running, and the card has to say so.
+                            $inProgress = \App\Support\ExamSkillStatus::isInProgress($skillStatus);
+                            $minutesLeft = $inProgress
+                                ? (int) ceil(\App\Support\ExamSkillStatus::secondsLeft($skillStatus) / 60)
+                                : null;
+                            $handedInByClock = $status === 'attempted' && ! empty($skillStatus['timed_out']);
                             // Worked out for every skill at once in the component.
                             $hasMissingAnswers = $missingAnswers[$activity] ?? false;
 
@@ -174,21 +182,24 @@
                             $english = $activityLabels[$activity] ?? ucfirst(str_replace('_', ' ', $activity));
                             $arabic = $activityTranslations[$activity] ?? '';
 
-                            $statusClass = match ($status) {
-                                'attempted' => 'is-attempted',
-                                'expired' => 'is-expired',
+                            $statusClass = match (true) {
+                                $status === 'attempted' => 'is-attempted',
+                                $status === 'expired' => 'is-expired',
+                                $inProgress => 'is-in-progress',
                                 default => 'is-unattempted',
                             };
 
-                            $statusLabel = match ($status) {
-                                'attempted' => 'Completed',
-                                'expired' => 'Expired',
+                            $statusLabel = match (true) {
+                                $status === 'attempted' => 'Completed',
+                                $status === 'expired' => 'Time ran out',
+                                $inProgress => 'In progress',
                                 default => 'Not started',
                             };
 
-                            $statusIcon = match ($status) {
-                                'attempted' => 'fa-circle-check',
-                                'expired' => 'fa-circle-xmark',
+                            $statusIcon = match (true) {
+                                $status === 'attempted' => 'fa-circle-check',
+                                $status === 'expired' => 'fa-circle-xmark',
+                                $inProgress => 'fa-hourglass-half',
                                 default => 'fa-circle-dot',
                             };
                         @endphp
@@ -257,6 +268,20 @@
                                     <p class="ast-skill__en">{{ $english }}</p>
                                     <span class="ast-skill__rule" aria-hidden="true"></span>
 
+                                    @if ($inProgress)
+                                        <p class="ast-skill__note ast-skill__note--clock">
+                                            <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                                            The timer is still running: {{ $minutesLeft }} {{ $minutesLeft === 1 ? 'minute' : 'minutes' }} left.
+                                        </p>
+                                    @endif
+
+                                    @if ($handedInByClock)
+                                        <p class="ast-skill__note ast-skill__note--clock">
+                                            <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                                            Time ran out, so your saved answers were handed in.
+                                        </p>
+                                    @endif
+
                                     @if ($status === 'attempted' && $hasMissingAnswers)
                                         <p class="ast-skill__note">
                                             <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
@@ -265,12 +290,18 @@
                                     @endif
 
                                     <span class="ast-skill__cta">
-                                        @if ($isClickable)
+                                        @if ($inProgress)
+                                            <span class="ast-skill__cta-ar" lang="ar" dir="rtl">أكمل الاختبار</span>
+                                            <span class="ast-skill__cta-en">Continue &rarr;</span>
+                                        @elseif ($isClickable)
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">ابدأ الاختبار</span>
                                             <span class="ast-skill__cta-en">Start Exam &rarr;</span>
                                         @elseif ($status === 'attempted')
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">تم الإنجاز</span>
                                             <span class="ast-skill__cta-en">Completed</span>
+                                        @elseif ($status === 'expired')
+                                            <span class="ast-skill__cta-ar" lang="ar" dir="rtl">انتهى الوقت</span>
+                                            <span class="ast-skill__cta-en">Ask your teacher to reopen</span>
                                         @else
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">غير متاح</span>
                                             <span class="ast-skill__cta-en">Not available</span>

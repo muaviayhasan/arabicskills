@@ -1855,6 +1855,12 @@ audio::-webkit-media-controls-panel {
   color: #fff;
 }
 
+/* Opened and left with time remaining: the clock is still running. */
+.ast-skill.is-in-progress .ast-skill__status {
+  background: #664d03;
+  color: #fff;
+}
+
 /* ---- titles ----------------------------------------------------------- */
 
 .ast-skill__body {
@@ -1903,6 +1909,38 @@ audio::-webkit-media-controls-panel {
   padding: 0.45rem 0.7rem;
   margin: 0 0 0.9rem;
   text-align: start;
+}
+
+.ast-skill__note--clock {
+  color: #664d03;
+  background: #fff3cd;
+}
+
+/* ---- the timer warning on the instructions page ----------------------- */
+
+.exam-clock-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: 12px;
+  background: #fff3cd;
+  color: #664d03;
+  border: 1px solid #ffecb5;
+  margin-top: 1.5rem;
+}
+
+.exam-clock-note i {
+  font-size: 1.25rem;
+  margin-top: 0.15rem;
+}
+
+.exam-clock-note p {
+  margin: 0;
+}
+
+.exam-clock-note p + p {
+  margin-top: 0.4rem;
 }
 
 /* ---- the button ------------------------------------------------------- */

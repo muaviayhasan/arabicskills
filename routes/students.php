@@ -13,6 +13,7 @@ use App\Livewire\Student\Exams\ListeningExam;
 use App\Livewire\Student\Exams\ExamInstructions;
 use App\Livewire\Student\Exams\SentencesStructuresExam;
 use App\Http\Controllers\StudentQrLoginController;
+use App\Support\ExamSkillStatus;
 
 Route::middleware('guest:web')->get('/login', StudentLogin::class)->name('login');
 
@@ -55,6 +56,12 @@ Route::middleware(['auth:web'])->prefix('/student')->group(function () {
         Route::post('/exams/writing-exam', 'saveWritingExam');
         Route::post('/exams/speaking-exam', 'saveSpeakingExam');
         Route::post('/exams/sentences-structures-exam', 'saveSentencesStructuresExam');
+
+        // Answers saved while the student works, so leaving the page does not
+        // lose them. Speaking is left out: recordings go with the submit.
+        Route::post('/exams/{skill}/autosave', 'autosave')
+            ->whereIn('skill', array_keys(ExamSkillStatus::AUTOSAVED_SKILLS))
+            ->name('student.exam-autosave');
     });
     
     Route::post('/device-test/submit', [\App\Http\Controllers\DeviceTestController::class, 'submitTest'])->name('student.device-test.submit');

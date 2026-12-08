@@ -5,6 +5,7 @@ namespace App\Livewire\Admin\ExamCheck;
 use App\Livewire\Concerns\RestrictsToAdminSchool;
 use App\Models\StudentExam;
 use App\Models\TakeExam;
+use App\Support\ExamSkillStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Attributes\On;
@@ -53,19 +54,9 @@ class StudentExamDetails extends Component
                 $this->student_exam->update([$status_type => array_merge($time, $this->student_exam->{$status_type})]);
             }
 
-            if (isset($time['start_time'], $time['end_time'])) {
-                $startTime = $time['start_time'];
-                $endTime = $time['end_time'];
-
-                if (! (Carbon::now()->between($startTime, $endTime)) && $time['status'] != 'attempted') {
-                    $time['status'] = 'expired';
-
-                    $this->student_exam->update([
-                        $status_type => array_merge($this->student_exam->{$status_type}, $time),
-                    ]);
-
-                }
-            }
+            // The same rule the student's pages apply: what was saved before
+            // the clock ran out is handed in, and only an empty paper expires.
+            ExamSkillStatus::closeLapsed($this->student_exam, $status_type);
         }
     }
 

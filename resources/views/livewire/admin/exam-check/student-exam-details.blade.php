@@ -117,7 +117,9 @@
                     @endif
                     @if ($submittedAt && $status === 'attempted')
                         <div class="col-sm-6 col-md-4">
-                            <small class="text-muted d-block">Submitted</small>
+                            <small class="text-muted d-block">
+                                {{ ! empty($st['timed_out']) ? 'Handed in when time ran out' : 'Submitted' }}
+                            </small>
                             <span>{{ $submittedAt }}</span>
                         </div>
                         <div class="col-sm-6 col-md-4">

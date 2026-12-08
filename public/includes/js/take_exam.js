@@ -85,6 +85,131 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
+/*
+ * Answers are saved as the student works, not only when they press Submit.
+ *
+ * The clock on a paper keeps running when the student leaves it, and nothing
+ * used to be written until Submit, so a student who stepped away came back to
+ * a blank paper, or to an expired one with nothing recorded. Each change is
+ * now sent shortly after it is made, and whatever is left goes as the page is
+ * hidden or closed. Coming back opens the paper as it was left, and a clock
+ * that runs out while the student is away hands in what was saved.
+ *
+ * Only questions that changed since the last confirmed save are sent. Photos
+ * of handwritten pages and spoken recordings are too large to send on every
+ * change, so they still go with the submit.
+ */
+document.addEventListener('DOMContentLoaded', function () {
+    const form = document.querySelector('form[data-autosave-url]');
+    if (!form) return;
+
+    const url = form.dataset.autosaveUrl;
+    const token = form.querySelector('[name="_token"]');
+    const examId = form.querySelector('[name="exam_id"]');
+    if (!url || !token || !examId) return;
+
+    // Each question's fields, as a string to compare, keyed by question id.
+    function currentAnswers() {
+        const groups = {};
+
+        for (const [name, value] of new FormData(form).entries()) {
+            const match = name.match(/^answer\[(\d+)\]/);
+            // A File is a photo of a handwritten page: it goes with the submit.
+            if (!match || typeof value !== 'string') continue;
+            (groups[match[1]] = groups[match[1]] || []).push([name, value]);
+        }
+
+        const answers = {};
+        Object.keys(groups).forEach(function (id) {
+            const isRecording = groups[id].some(([name, value]) => name.endsWith('[type]') && value === 'speaking');
+            if (!isRecording) answers[id] = JSON.stringify(groups[id]);
+        });
+
+        return answers;
+    }
+
+    // What the server last confirmed. The page opens with what was saved, so
+    // nothing is sent until the student changes something.
+    const confirmed = currentAnswers();
+    let closed = false;
+    let inFlight = false;
+    let saveAgain = false;
+    let pending = null;
+
+    function save(leaving) {
+        if (pending) clearTimeout(pending);
+        pending = null;
+
+        // Once the paper is being handed in, the submit carries everything.
+        if (closed || isSubmitting || isExpiring) return;
+
+        // One save at a time while the student works. A page being left
+        // cannot wait, so that one goes regardless.
+        if (inFlight && leaving !== true) {
+            saveAgain = true;
+            return;
+        }
+
+        const now = currentAnswers();
+        const changed = Object.keys(now).filter(id => now[id] !== confirmed[id]);
+        if (changed.length === 0) return;
+
+        const body = new FormData();
+        body.append('_token', token.value);
+        body.append('exam_id', examId.value);
+        changed.forEach(function (id) {
+            JSON.parse(now[id]).forEach(([name, value]) => body.append(name, value));
+        });
+
+        inFlight = true;
+
+        fetch(url, {
+            method: 'POST',
+            body: body,
+            credentials: 'same-origin',
+            // Lets the last save finish after the page has gone.
+            keepalive: leaving === true,
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        })
+            .then(function (response) {
+                if (response.ok) {
+                    changed.forEach(id => { confirmed[id] = now[id]; });
+                } else if (response.status === 404 || response.status === 409) {
+                    // Handed in, or the time is up: nothing more will be taken.
+                    closed = true;
+                }
+            })
+            .catch(function () {
+                // Offline for a moment. The next save sends it again.
+            })
+            .finally(function () {
+                inFlight = false;
+                if (saveAgain) {
+                    saveAgain = false;
+                    save(false);
+                }
+            });
+    }
+
+    function saveSoon(delay) {
+        if (pending) clearTimeout(pending);
+        pending = setTimeout(save, delay);
+    }
+
+    form.addEventListener('change', () => saveSoon(500));
+    form.addEventListener('input', () => saveSoon(1500));
+    // Matching and word order are built by clicks that fill a hidden field
+    // from script, which fires no change event.
+    form.addEventListener('click', () => saveSoon(1000));
+    // And the on-screen keyboard types without one, so look now and then too.
+    setInterval(() => save(false), 15000);
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) save(true);
+    });
+    window.addEventListener('pagehide', () => save(true));
+});
+
 
 window.addEventListener('form_save', function (e) {
     Swal.fire({

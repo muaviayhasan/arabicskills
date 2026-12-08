@@ -151,21 +151,8 @@ class TakeExamController extends Controller
             // Read once: used both to decide insert against update and to let
             // a skill that cannot show the student their previous submission
             // keep it rather than overwrite it with nothing.
-            $existing = TakeExam::query()
-                ->where('student_exam_id', $attempt->id)
-                ->get(['id', 'question_id', 'answer'])
-                ->keyBy('question_id');
-
-            $prepared = [];
-
-            foreach ($request->input('answer') ?? [] as $questionId => $answer) {
-                $answer = is_array($answer) ? $answer : ['answer' => $answer];
-                $previous = $existing[$questionId]->answer ?? null;
-
-                $prepared[$questionId] = $prepare === null
-                    ? ['answer' => $answer['answer'] ?? '', 'type' => $answer['type'] ?? null]
-                    : $prepare($request, $questionId, $answer, $storedPaths, $previous);
-            }
+            $existing = $this->existingAnswers($attempt);
+            $prepared = $this->prepareAnswers($request, $existing, $prepare, $storedPaths);
 
             $this->recordAnswers($attempt, $prepared, $existing);
 
@@ -206,6 +193,124 @@ class TakeExamController extends Controller
                 'message' => 'Your answers could not be saved. Please try again.',
             ], 500);
         }
+    }
+
+    /**
+     * Save the answers a student has given so far, without handing the paper in.
+     *
+     * The clock on a skill keeps running when the student leaves the page, and
+     * nothing used to be written until they pressed Submit, so a student who
+     * stepped away came back to a blank paper, or to an expired one with
+     * nothing recorded. The page now sends each answer shortly after it
+     * changes, so coming back opens the paper as it was left, and a clock that
+     * runs out while the student is away hands in what was saved.
+     *
+     * Photos of handwritten pages and spoken recordings are not saved here:
+     * they are too large to send on every change, and still go with the submit.
+     */
+    public function autosave(Request $request, string $skill): JsonResponse
+    {
+        $column = ExamSkillStatus::AUTOSAVED_SKILLS[$skill] ?? null;
+
+        if ($column === null) {
+            return response()->json(['message' => 'Not found.'], 404);
+        }
+
+        if ($request->allFiles() !== []) {
+            return response()->json(['message' => 'Photos are saved when you submit.'], 422);
+        }
+
+        $attempt = $this->resolveAttempt($request);
+
+        if ($attempt === null) {
+            return response()->json([
+                'message' => 'This exam is no longer open for submission. Please reload the page.',
+            ], 404);
+        }
+
+        try {
+            $saved = DB::transaction(function () use ($request, $attempt, $column): ?int {
+                // Locked and read again, so this cannot land between the clock
+                // closing the paper and the check below.
+                $locked = StudentExam::query()->whereKey($attempt->id)->lockForUpdate()->first();
+                $status = $locked->{$column} ?? [];
+
+                if (! ExamSkillStatus::acceptsSaves($status)) {
+                    return null;
+                }
+
+                // Typed text only, so writing goes through its own rules: an
+                // empty box keeps pages handed in before.
+                $prepare = $column === 'writing_status' ? $this->writingAnswer() : null;
+                $storedPaths = [];
+
+                $existing = $this->existingAnswers($locked);
+                $prepared = $this->prepareAnswers($request, $existing, $prepare, $storedPaths);
+
+                $this->recordAnswers($locked, $prepared, $existing);
+
+                // The clock closed this paper a moment ago with nothing saved,
+                // and this is the last save the page sent as it was left.
+                if (($status['status'] ?? null) === 'expired'
+                    && isset(ExamSkillStatus::answeredSkillsFor([$locked->id])[$locked->id][$column])) {
+                    $locked->{$column} = ExamSkillStatus::closedByClock($status, true);
+                    $locked->save();
+                }
+
+                return count($prepared);
+            });
+        } catch (\Throwable $e) {
+            Log::warning('Exam autosave failed', [
+                'student_exam_id' => $attempt->id,
+                'skill' => $column,
+                'exception' => $e,
+            ]);
+
+            return response()->json(['message' => 'Your answers could not be saved just now.'], 500);
+        }
+
+        if ($saved === null) {
+            return response()->json(['message' => 'The time for this part is over.'], 409);
+        }
+
+        return response()->json(['saved' => $saved]);
+    }
+
+    /**
+     * The answers already on an attempt, keyed by question.
+     *
+     * @return Collection<int, TakeExam>
+     */
+    private function existingAnswers(StudentExam $attempt): Collection
+    {
+        return TakeExam::query()
+            ->where('student_exam_id', $attempt->id)
+            ->get(['id', 'question_id', 'answer'])
+            ->keyBy('question_id');
+    }
+
+    /**
+     * The answers in a request, ready to record.
+     *
+     * @param  Collection<int, TakeExam>  $existing
+     * @param  (callable(Request, int|string, array<string, mixed>, list<string>, ?string): array{answer: mixed, type: string|null})|null  $prepare
+     * @param  list<string>  $storedPaths  files written along the way, for cleanup on failure
+     * @return array<int|string, array{answer: mixed, type: string|null}>
+     */
+    private function prepareAnswers(Request $request, Collection $existing, ?callable $prepare, array &$storedPaths): array
+    {
+        $prepared = [];
+
+        foreach ($request->input('answer') ?? [] as $questionId => $answer) {
+            $answer = is_array($answer) ? $answer : ['answer' => $answer];
+            $previous = $existing[$questionId]->answer ?? null;
+
+            $prepared[$questionId] = $prepare === null
+                ? ['answer' => $answer['answer'] ?? '', 'type' => $answer['type'] ?? null]
+                : $prepare($request, $questionId, $answer, $storedPaths, $previous);
+        }
+
+        return $prepared;
     }
 
     /**

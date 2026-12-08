@@ -19,6 +19,174 @@ class ExamSkillStatus
         'sentences_structures_status' => 'Sentence structures',
     ];
 
+    /**
+     * The skills whose answers are saved while the student works, keyed by the
+     * slug in the save address. Speaking is not here: a recording is too large
+     * to send every time it changes, so it still goes with the submit.
+     */
+    public const AUTOSAVED_SKILLS = [
+        'reading' => 'reading_status',
+        'listening' => 'listening_status',
+        'writing' => 'writing_status',
+        'sentences-structures' => 'sentences_structures_status',
+    ];
+
+    /**
+     * How long after a skill's clock stops a save still counts. The last save
+     * a page sends as the student leaves can land a moment after the deadline,
+     * and the work in it was done in time.
+     */
+    public const LATE_SAVE_GRACE_SECONDS = 30;
+
+    /**
+     * When the skill's clock runs out, or null if the student has not opened
+     * it since it was last assigned.
+     *
+     * Usually a string, but papers that timed out on the page before this was
+     * written stored Carbon objects, so both are read.
+     */
+    public static function deadline(array $status): ?Carbon
+    {
+        $end = $status['end_time'] ?? null;
+
+        if ($end instanceof \DateTimeInterface) {
+            return Carbon::instance($end);
+        }
+
+        if (! is_string($end) || $end === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($end);
+        } catch (\Exception) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the student has opened this skill and its clock is still running.
+     *
+     * Such a skill is still recorded as unattempted, so on its own the status
+     * cannot tell it from one that has never been opened.
+     */
+    public static function isInProgress(array $status): bool
+    {
+        if (($status['status'] ?? 'unattempted') !== 'unattempted') {
+            return false;
+        }
+
+        $deadline = self::deadline($status);
+
+        return $deadline !== null && $deadline->isFuture();
+    }
+
+    /**
+     * Seconds left on the skill's clock, never negative.
+     */
+    public static function secondsLeft(array $status): int
+    {
+        $deadline = self::deadline($status);
+
+        return $deadline === null ? 0 : max((int) now()->diffInSeconds($deadline, false), 0);
+    }
+
+    /**
+     * Whether a save of work in progress may still be written to this skill.
+     *
+     * While the clock runs, yes. After that only within the grace period, and
+     * only if the paper is still open or was closed by the clock. A paper the
+     * student handed in themselves is never written to again.
+     */
+    public static function acceptsSaves(array $status): bool
+    {
+        $deadline = self::deadline($status);
+
+        if ($deadline === null || now()->greaterThan($deadline->copy()->addSeconds(self::LATE_SAVE_GRACE_SECONDS))) {
+            return false;
+        }
+
+        $state = $status['status'] ?? 'unattempted';
+
+        return $state === 'unattempted' || ! empty($status['timed_out']);
+    }
+
+    /**
+     * Close a skill whose clock ran out while the student was away.
+     *
+     * The clock does not stop when the student leaves, and the skill used to
+     * stay "unattempted" until they came back, when it was marked expired with
+     * nothing recorded. Their answers are saved as they work now, so whatever
+     * was saved is handed in, as if they had been on the page when the time
+     * ran out. Only a skill with nothing saved is marked expired, which an
+     * admin can reopen.
+     *
+     * @return string|null the status the skill was closed with, or null if it
+     *                     was not open, or its clock is still running
+     */
+    public static function closeLapsed(StudentExam $exam, string $column): ?string
+    {
+        // Checked on the copy in hand first, so a page with nothing to close
+        // costs no query.
+        if (! self::hasLapsed($exam->{$column} ?? [])) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($exam, $column): ?string {
+            // Locked and read again, so a submit or a save arriving at the
+            // same moment either lands first and is seen here, or waits.
+            $fresh = StudentExam::query()->whereKey($exam->getKey())->lockForUpdate()->first();
+            $status = $fresh?->{$column};
+
+            if (! is_array($status) || ! self::hasLapsed($status)) {
+                return null;
+            }
+
+            $answered = isset(self::answeredSkillsFor([$fresh->id])[$fresh->id][$column]);
+            $status = self::closedByClock($status, $answered);
+
+            $fresh->{$column} = $status;
+            $fresh->save();
+
+            // Keep the caller's copy in step, so the page shows what happened.
+            $exam->{$column} = $status;
+            $exam->syncOriginalAttribute($column);
+
+            return $status['status'];
+        });
+    }
+
+    /**
+     * The status of a skill whose clock has run out: handed in if anything
+     * was saved, expired if not.
+     */
+    public static function closedByClock(array $status, bool $answered): array
+    {
+        $status['timed_out'] = true;
+
+        if ($answered) {
+            $status['status'] = 'attempted';
+            // When it was due, not when somebody next opened a page.
+            $status['attempted_at'] = self::deadline($status)?->format('Y-m-d H:i:s')
+                ?? now()->format('Y-m-d H:i:s');
+        } else {
+            $status['status'] = 'expired';
+        }
+
+        return $status;
+    }
+
+    private static function hasLapsed(array $status): bool
+    {
+        if (($status['status'] ?? 'unattempted') !== 'unattempted') {
+            return false;
+        }
+
+        $deadline = self::deadline($status);
+
+        return $deadline !== null && ! $deadline->isFuture();
+    }
+
     public static function withDeviceIp(array $status): array
     {
         if (! empty($status['device_ip'])) {
@@ -70,17 +238,9 @@ class ExamSkillStatus
         // A window that ran out while the student was away is still recorded
         // as unattempted: the status is only rewritten the next time someone
         // opens the exam.
-        $endTime = $status['end_time'] ?? null;
+        $deadline = self::deadline($status);
 
-        if (! is_string($endTime) || $endTime === '') {
-            return false;
-        }
-
-        try {
-            return Carbon::parse($endTime)->isPast();
-        } catch (\Exception) {
-            return false;
-        }
+        return $deadline !== null && $deadline->isPast();
     }
 
     /**

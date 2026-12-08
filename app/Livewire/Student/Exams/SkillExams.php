@@ -8,6 +8,7 @@ use App\Models\Question;
 use App\Models\StudentExam;
 use App\Models\TakeExam;
 use App\Support\ExamActivityQuery;
+use App\Support\ExamSkillStatus;
 use Livewire\Component;
 
 class SkillExams extends Component
@@ -53,6 +54,14 @@ class SkillExams extends Component
                 ->sortByDesc(fn ($row) => $row->Exam?->created_at)
                 ->first();
 
+        // A clock that ran out while the student was away is closed here, so
+        // the card says what happened rather than inviting them to start.
+        if ($this->latestExam) {
+            foreach (StudentExam::SKILL_STATUS_COLUMNS as $column) {
+                ExamSkillStatus::closeLapsed($this->latestExam, $column);
+            }
+        }
+
         if (! $this->latestExam) {
             $expiredExamIds = Exam::resolvedExamsForStudent($std, ['expired'])->pluck('id');
 
@@ -92,6 +101,10 @@ class SkillExams extends Component
                 icon: 'error',
                 title: 'You have already attempted this exam.'
             );
+        } elseif (in_array($type, ExamInstructions::SKILLS, true)
+            && ExamSkillStatus::isInProgress($this->latestExam->{$type.'_status'} ?? [])) {
+            // Its clock is already running, so straight back to the paper.
+            return redirect()->route('student.'.str_replace('_', '-', $type).'-exam');
         } else {
             return redirect()->route('student.exams-instructions', ['type' => $type]);
         }
