@@ -301,12 +301,14 @@ function confirmAndSubmit({ formId, url, onSuccess }) {
     // as on AIBT; the schools asked for the same rule here. Only a clock that
     // has run out hands in an unfinished paper, and that path returned above.
     //
-    // Writing is the exception the schools asked for: a student may have
-    // nothing to write for a question, or for the whole paper, and hands it in
-    // with those left blank. Writing and the device test, which is not an
-    // exam, keep the warning instead, which lets them submit.
+    // Writing, Speaking and Listening are exceptions: a student may have
+    // nothing to write for a question, a microphone that fails, or audio they
+    // could not follow, and hands the paper in with those left blank. Blocked,
+    // students left Speaking instead, and a recording is only saved on Submit,
+    // so the paper ran out with nothing. These, and the device test, which is
+    // not an exam, keep the warning instead, which lets them submit.
     const counts = countUnattemptedQuestions(formId);
-    const mustAnswerAll = !['writing_exam', 'device_test_form'].includes(formId);
+    const mustAnswerAll = !['writing_exam', 'speaking_exam', 'listening_exam', 'device_test_form'].includes(formId);
 
     if (mustAnswerAll && counts.unattempted > 0) {
         const word = counts.unattempted === 1 ? 'question is' : 'questions are';
