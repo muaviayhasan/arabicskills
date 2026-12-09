@@ -81,7 +81,8 @@
                             continue;
                         }
                         $activityStatus = $latestExam->{"{$activity}_status"}['status'] ?? 'unattempted';
-                        if ($activityStatus != 'attempted') {
+                        // A paper the clock closed is over for the student too.
+                        if (! in_array($activityStatus, ['attempted', 'expired'], true)) {
                             $allAttempted = false;
                             break;
                         }
@@ -168,6 +169,11 @@
                             $skillStatus = $latestExam->{$activity . '_status'} ?? [];
                             $status = $skillStatus['status'] ?? 'unattempted';
                             $isClickable = $status === 'unattempted';
+                            // Students never see Expired. A paper the clock closed
+                            // reads as finished here, and only the admin pages say
+                            // which papers ran out, so the decision to reopen one
+                            // stays with the admin.
+                            $isDone = in_array($status, ['attempted', 'expired'], true);
                             // Opened and left: the status still says unattempted, but
                             // the clock is running, and the card has to say so.
                             $inProgress = \App\Support\ExamSkillStatus::isInProgress($skillStatus);
@@ -180,23 +186,20 @@
                             $arabic = $activityTranslations[$activity] ?? '';
 
                             $statusClass = match (true) {
-                                $status === 'attempted' => 'is-attempted',
-                                $status === 'expired' => 'is-expired',
+                                $isDone => 'is-attempted',
                                 $inProgress => 'is-in-progress',
                                 default => 'is-unattempted',
                             };
 
                             $statusLabel = match (true) {
-                                $status === 'attempted' => 'Completed',
-                                $status === 'expired' => 'Time ran out',
+                                $isDone => 'Completed',
                                 // The schools' wording.
                                 $inProgress => 'Waiting for you to submit',
                                 default => 'Not started',
                             };
 
                             $statusIcon = match (true) {
-                                $status === 'attempted' => 'fa-circle-check',
-                                $status === 'expired' => 'fa-circle-xmark',
+                                $isDone => 'fa-circle-check',
                                 $inProgress => 'fa-hourglass-half',
                                 default => 'fa-circle-dot',
                             };
@@ -254,7 +257,7 @@
                                         {{ $statusLabel }}
                                     </span>
 
-                                    @if ($status === 'attempted')
+                                    @if ($isDone)
                                         <span class="ast-skill__done" aria-hidden="true">
                                             <i class="fa-solid fa-circle-check"></i>
                                         </span>
@@ -282,12 +285,9 @@
                                         @elseif ($isClickable)
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">ابدأ الاختبار</span>
                                             <span class="ast-skill__cta-en">Start Exam &rarr;</span>
-                                        @elseif ($status === 'attempted')
+                                        @elseif ($isDone)
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">تم الإنجاز</span>
                                             <span class="ast-skill__cta-en">Completed</span>
-                                        @elseif ($status === 'expired')
-                                            <span class="ast-skill__cta-ar" lang="ar" dir="rtl">انتهى الوقت</span>
-                                            <span class="ast-skill__cta-en">Ask your teacher to reopen</span>
                                         @else
                                             <span class="ast-skill__cta-ar" lang="ar" dir="rtl">غير متاح</span>
                                             <span class="ast-skill__cta-en">Not available</span>
@@ -299,18 +299,20 @@
                     @endforeach
                 </div>
             @elseif (count($expiredExams) > 0)
-                <div class="skill-exam-alert skill-exam-alert-danger">
-                    <i class="fa-solid fa-circle-xmark"></i>
+                {{-- The exam window has closed. Students see that it is over,
+                     not that it expired: that word is for the admin pages. --}}
+                <div class="skill-exam-alert skill-exam-alert-info">
+                    <i class="fa-solid fa-flag-checkered"></i>
                     <div>
-                        <strong>All exams have expired</strong>
-                        <p class="mb-0">The following exams have expired. Please contact your school.</p>
+                        <strong>Exam finished</strong>
+                        <p class="mb-0">This exam has now closed.</p>
                     </div>
                 </div>
 
                 <div class="row row-cols-1 row-cols-md-2 g-4">
                     @foreach ($expiredExams as $expiredExam)
                         <div class="col">
-                            <div class="student-skill-card is-expired is-locked">
+                            <div class="student-skill-card is-locked">
                                 <div class="student-skill-card-content p-4">
                                     <h5 class="fw-bold mb-3">{{ $expiredExam->Exam->title ?? 'Exam' }}</h5>
                                     <ul class="list-unstyled mb-3 skill-expired-meta">
@@ -319,7 +321,7 @@
                                         <li><span>Level</span><strong>{{ \App\Support\ExamLevelHelper::levelNamesLabel($expiredExam->Exam->level_ids ?? []) }}</strong></li>
                                         <li><span>Term</span><strong>{{ $expiredExam->Exam->term ?? 'N/A' }}</strong></li>
                                     </ul>
-                                    <span class="student-skill-status-pill status-expired">Expired</span>
+                                    <span class="student-skill-status-pill skill-status-default">Closed</span>
                                 </div>
                             </div>
                         </div>

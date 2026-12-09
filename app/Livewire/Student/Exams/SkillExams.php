@@ -91,7 +91,7 @@ class SkillExams extends Component
             $this->dispatch(
                 'swal:alert',
                 icon: 'error',
-                title: 'Exam is expired.'
+                title: 'This exam has closed.'
             );
         } elseif ($this->latestExam->Exam->status == 'active' && $status != 'unattempted') {
             $this->dispatch(

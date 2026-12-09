@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Livewire\Admin\ExamCheck\StudentExamDetails;
 use App\Livewire\Student\Exams\SkillExams;
 use App\Models\Activity;
+use App\Models\Admin;
 use App\Models\Exam;
 use App\Models\Question;
 use App\Models\Student;
@@ -201,7 +203,7 @@ class SkillClockTest extends TestCase
         $this->actingAs($this->student, 'web')
             ->get('/student/exams/reading-exam')
             ->assertRedirect(route('student.exams'))
-            ->assertSessionHas('error', fn ($message) => str_contains($message, 'have been handed in'));
+            ->assertSessionHas('error', 'The time for this part has ended, and it has been handed in.');
 
         $status = $this->readingStatus();
 
@@ -215,15 +217,75 @@ class SkillClockTest extends TestCase
     {
         $this->openedReadingAt(now()->subMinutes(50));
 
+        // The student is told what a student with saved answers is told:
+        // only the admin pages say the paper ran out empty.
         $this->actingAs($this->student, 'web')
             ->get('/student/exams/reading-exam')
             ->assertRedirect(route('student.exams'))
-            ->assertSessionHas('error', fn ($message) => str_contains($message, 'reopen'));
+            ->assertSessionHas('error', 'The time for this part has ended, and it has been handed in.');
 
         $status = $this->readingStatus();
 
         $this->assertSame('expired', $status['status']);
         $this->assertTrue($status['timed_out']);
+    }
+
+    /**
+     * Schools that saw "Expired" on a card complained, though the paper ran
+     * out because the student left it. The student list shows a paper the
+     * clock closed empty as finished, and only the admin pages say it
+     * expired, which is where it can be reopened.
+     */
+    public function test_students_never_see_that_a_skill_expired(): void
+    {
+        $this->openedReadingAt(now()->subMinutes(50));
+
+        $this->actingAs($this->student, 'web')
+            ->get(route('student.exams'))
+            ->assertOk()
+            ->assertSee('Completed')
+            ->assertSee('All skills completed!')
+            ->assertDontSee('Start Exam')
+            ->assertDontSee('Expired')
+            ->assertDontSee('Time ran out')
+            ->assertDontSee('reopen');
+
+        $this->assertSame('expired', $this->readingStatus()['status']);
+    }
+
+    public function test_the_admin_page_still_says_the_skill_expired(): void
+    {
+        $this->openedReadingAt(now()->subMinutes(50));
+        ExamSkillStatus::closeLapsed($this->attempt, 'reading_status');
+
+        $admin = Admin::query()->first();
+
+        if ($admin === null) {
+            $this->markTestSkipped('Need an admin.');
+        }
+
+        $admin->school_id = null;
+        config(['admin_permissions' => ['results' => ['view' => 1, 'add' => 1, 'edit' => 1, 'delete' => 1]]]);
+        $this->actingAs($admin, 'admin');
+
+        Livewire::test(StudentExamDetails::class, ['exam_id' => $this->attempt->id])
+            ->assertOk()
+            ->assertSeeHtml('<span class="badge bg-danger">Expired</span>');
+    }
+
+    public function test_students_are_told_an_exam_has_closed_rather_than_expired(): void
+    {
+        $this->attempt->Exam->update(['status' => 'expired']);
+
+        $component = Livewire::actingAs($this->student, 'web')->test(SkillExams::class);
+
+        if ($component->get('latestExam') !== null) {
+            $this->markTestSkipped('The student has another exam open in this database.');
+        }
+
+        $component->assertSee('Exam finished')
+            ->assertSee('Closed')
+            ->assertDontSee('Expired');
     }
 
     /**

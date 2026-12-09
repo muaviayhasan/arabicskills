@@ -41,17 +41,12 @@ trait RunsSkillClock
             return redirect()->route('student.exams')->with(['error' => 'You have attempted this exam before']);
         }
 
-        $closedAs = ExamSkillStatus::closeLapsed($this->student_exam, $column);
-
-        if ($closedAs === 'attempted') {
+        // Handed in with answers or closed with none, the student is told the
+        // same: which papers ran out empty is for the admin pages, where they
+        // can be reopened, and not something to show the student.
+        if (ExamSkillStatus::closeLapsed($this->student_exam, $column) !== null) {
             return redirect()->route('student.exams')->with([
-                'error' => 'Your time for this part ran out while you were away. The answers you had saved have been handed in.',
-            ]);
-        }
-
-        if ($closedAs !== null) {
-            return redirect()->route('student.exams')->with([
-                'error' => 'Your time for this part ran out before any answers were saved. Please ask your teacher to reopen it.',
+                'error' => 'The time for this part has ended, and it has been handed in.',
             ]);
         }
 
