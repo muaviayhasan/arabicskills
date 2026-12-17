@@ -9,6 +9,10 @@ use App\Models\Level;
 use App\Models\School;
 use App\Models\Section;
 use App\Models\Student;
+use App\Support\QrCardSheet;
+use BaconQrCode\Common\ErrorCorrectionLevel;
+use BaconQrCode\Encoder\Encoder;
+use BaconQrCode\Encoder\QrCode as EncodedQrCode;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
@@ -23,6 +27,15 @@ class AllStudents extends Component
 {
     use WithPagination;
     use WithTableSorting;
+
+    /** A QR card's width, and the size of the code across its top, in the units its SVG is drawn in. */
+    private const QR_CARD_SIZE = 300;
+
+    /** Room above, below and either side of a card's label, in the same units. */
+    private const QR_CARD_PADDING = 12;
+
+    /** The blank margin round the code, in squares. */
+    private const QR_QUIET_MODULES = 2;
 
     protected $paginationTheme = 'bootstrap';
 
@@ -412,25 +425,60 @@ class AllStudents extends Component
             'README.txt',
             "This ZIP contains SVG QR codes for student QR login links.\n"
             ."Folder structure: Grade/Section/Username StudentName.svg\n"
+            .'Each Section folder also holds one PDF with all of its cards on A4 pages, '
+            .QrCardSheet::perPage()." to a page, in name order, to print and cut out.\n"
             .($schoolName ? ('Selected school: '.$schoolName."\n") : '')
             .(count($filterLines) ? ('Filters: '.implode(' | ', $filterLines)."\n") : '')
             .'Generated at: '.now()->toDateTimeString()."\n"
             ."Count: {$students->count()}\n"
         );
 
-        foreach ($students as $student) {
+        // A class at a time, and by name within it, so each class's print sheet comes out in the order a
+        // teacher hands the cards round.
+        $entries = $students
+            ->map(fn (Student $student) => ['student' => $student, 'path' => $this->buildStudentZipEntryPath($student)])
+            ->sortBy([
+                fn (array $a, array $b) => strnatcasecmp(Str::beforeLast($a['path'], '/'), Str::beforeLast($b['path'], '/')),
+                fn (array $a, array $b) => strnatcasecmp((string) $a['student']->name, (string) $b['student']->name)
+                    ?: strnatcasecmp((string) $a['student']->user_name, (string) $b['student']->user_name),
+            ]);
+
+        // Every card keeps the same room for its label, so a card with nothing on it has the size all of them
+        // are laid out at.
+        $cardHeight = $this->labeledQrCard('-', $this->buildStudentQrLabelLines(new Student))['height'];
+
+        $sheet = null;
+        $sheetFolder = null;
+
+        foreach ($entries as ['student' => $student, 'path' => $zipEntryPath]) {
+            $folder = Str::beforeLast($zipEntryPath, '/');
+
+            if ($folder !== $sheetFolder) {
+                $this->addPrintSheet($zip, $sheetFolder, $sheet);
+
+                $sheetFolder = $folder;
+                $sheet = new QrCardSheet(
+                    self::QR_CARD_SIZE,
+                    $cardHeight,
+                    self::QR_CARD_PADDING,
+                    implode('  -  ', array_filter([$schoolName, ...explode('/', $folder)])),
+                    'QR cards - '.str_replace('/', ' ', $folder),
+                );
+            }
+
             $url = URL::temporarySignedRoute(
                 'student.qr-login',
                 now()->addDays(30),
                 ['student' => $student->id]
             );
 
-            $lines = $this->buildStudentQrLabelLines($student);
-            $svg = $this->generateLabeledQrSvg($url, $lines);
+            $card = $this->labeledQrCard($url, $this->buildStudentQrLabelLines($student));
 
-            $zipEntryPath = $this->buildStudentZipEntryPath($student);
-            $zip->addFromString($zipEntryPath, $svg);
+            $zip->addFromString($zipEntryPath, $this->qrCardSvg($card));
+            $sheet->add($card['qr']->getMatrix(), self::QR_QUIET_MODULES, $card['rows'], $card['height']);
         }
+
+        $this->addPrintSheet($zip, $sheetFolder, $sheet);
 
         $zip->close();
 
@@ -536,6 +584,19 @@ class AllStudents extends Component
     }
 
     /**
+     * The class's cards on A4 pages, as one PDF in the class's folder. Its name starts "A4 print" so it lists
+     * first, above the students' files.
+     */
+    protected function addPrintSheet(ZipArchive $zip, ?string $folder, ?QrCardSheet $sheet): void
+    {
+        if ($folder === null || $sheet === null || $sheet->count() === 0) {
+            return;
+        }
+
+        $zip->addFromString($folder.'/A4 print - '.str_replace('/', ' ', $folder).'.pdf', $sheet->toPdf());
+    }
+
+    /**
      * Build 4 display lines for QR label:
      * - Student Name
      * - Username: {username} | Password: {password}
@@ -583,40 +644,34 @@ class AllStudents extends Component
 
     /**
      * Generate an SVG that contains the QR code and the label lines, laid out as on the AIBT cards.
+     */
+    protected function generateLabeledQrSvg(string $url, array $lines): string
+    {
+        return $this->qrCardSvg($this->labeledQrCard($url, $lines));
+    }
+
+    /**
+     * One card, in the units the SVG is drawn in: the QR code as a square across the top and the label rows under
+     * it, each with its baseline measured from the card's top. The SVG files and the A4 print sheets are both
+     * drawn from this, so the two always match.
      *
      * The QR uses error correction M: the login link is long, and at H (as before) the code was 65 squares across,
      * small enough to be hard to see and scan on a printed card. M draws it 49 across, each square about a quarter
      * larger at the same size, and still recovers from 15% damage; nothing is printed over the code, so H's extra
      * redundancy bought nothing. The quiet margin is two squares instead of one, so cards printed side by side
      * still scan.
+     *
+     * @param  array<int, string>  $lines
+     * @return array{qr: EncodedQrCode, height: int, rows: list<array{text: string, size: int, bold: bool, baseline: float}>}
      */
-    protected function generateLabeledQrSvg(string $url, array $lines): string
+    protected function labeledQrCard(string $url, array $lines): array
     {
-        $qrSize = 300;
-        $qrSvg = QrCode::format('svg')
-            ->size($qrSize)
-            ->errorCorrection('M')
-            ->margin(2)
-            ->generate($url);
-
-        // Strip XML header if present (so we can safely wrap in our own <svg>).
-        $qrSvg = preg_replace('/^\s*<\?xml[^>]*>\s*/', '', (string) $qrSvg) ?? (string) $qrSvg;
-
-        if (! preg_match('/<svg\b([^>]*)>(.*)<\/svg>/si', $qrSvg, $m)) {
-            // Unexpected format; return raw QR svg.
-            return (string) $qrSvg;
-        }
-
-        $attrs = (string) ($m[1] ?? '');
-        $inner = (string) ($m[2] ?? '');
-
-        $viewBox = "0 0 {$qrSize} {$qrSize}";
-        if (preg_match('/viewBox\s*=\s*"([^"]+)"/i', $attrs, $vb)) {
-            $viewBox = trim((string) $vb[1]);
-        }
-
-        $padding = 12;
+        $qrSize = self::QR_CARD_SIZE;
+        $padding = self::QR_CARD_PADDING;
         $maxWidth = $qrSize - ($padding * 2);
+
+        // Encoded once here, as QrCode::generate() would, so the SVG and the print sheet draw the same squares.
+        $qr = Encoder::encode($url, ErrorCorrectionLevel::M(), Encoder::DEFAULT_BYTE_MODE_ECODING);
 
         $cleanLines = [];
         foreach ($lines as $line) {
@@ -648,6 +703,51 @@ class AllStudents extends Component
 
         $totalH = (int) ceil($qrSize + ($textHeight ? ($padding + $textHeight + $padding) : 0));
 
+        $top = $qrSize + $padding;
+
+        foreach ($rows as $i => $row) {
+            $lineHeight = $this->labelLineHeight($row['size']);
+            $rows[$i]['baseline'] = round($top + ($lineHeight + $row['size'] * 0.7) / 2, 1);
+            $top += $lineHeight;
+        }
+
+        return ['qr' => $qr, 'height' => $totalH, 'rows' => $rows];
+    }
+
+    /**
+     * The card as an SVG file.
+     *
+     * @param  array{qr: EncodedQrCode, height: int, rows: list<array{text: string, size: int, bold: bool, baseline: float}>}  $card
+     */
+    protected function qrCardSvg(array $card): string
+    {
+        $qrSize = self::QR_CARD_SIZE;
+        $maxWidth = $qrSize - (self::QR_CARD_PADDING * 2);
+        $totalH = $card['height'];
+
+        $qrSvg = (string) QrCode::format('svg')
+            ->size($qrSize)
+            ->errorCorrection('M')
+            ->margin(self::QR_QUIET_MODULES)
+            ->getRenderer()
+            ->render($card['qr']);
+
+        // Strip XML header if present (so we can safely wrap in our own <svg>).
+        $qrSvg = preg_replace('/^\s*<\?xml[^>]*>\s*/', '', $qrSvg) ?? $qrSvg;
+
+        if (! preg_match('/<svg\b([^>]*)>(.*)<\/svg>/si', $qrSvg, $m)) {
+            // Unexpected format; return raw QR svg.
+            return $qrSvg;
+        }
+
+        $attrs = (string) ($m[1] ?? '');
+        $inner = (string) ($m[2] ?? '');
+
+        $viewBox = "0 0 {$qrSize} {$qrSize}";
+        if (preg_match('/viewBox\s*=\s*"([^"]+)"/i', $attrs, $vb)) {
+            $viewBox = trim((string) $vb[1]);
+        }
+
         $out = [];
         $out[] = '<svg xmlns="http://www.w3.org/2000/svg" width="'.$qrSize.'" height="'.$totalH.'" viewBox="0 0 '.$qrSize.' '.$totalH.'">';
         $out[] = '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>';
@@ -657,24 +757,18 @@ class AllStudents extends Component
         $out[] = $inner;
         $out[] = '</svg>';
 
-        $top = $qrSize + $padding;
         $x = $qrSize / 2;
 
-        foreach ($rows as $row) {
-            $lineHeight = $this->labelLineHeight($row['size']);
-            $baseline = round($top + ($lineHeight + $row['size'] * 0.7) / 2, 1);
-
+        foreach ($card['rows'] as $row) {
             // Last resort for a line that still does not fit: squeeze it to the card width instead of clipping it.
             $squeeze = $this->labelTextWidth($row['text'], $row['size'], $row['bold']) > $maxWidth
                 ? ' textLength="'.$maxWidth.'" lengthAdjust="spacingAndGlyphs"'
                 : '';
 
-            $out[] = '<text x="'.$x.'" y="'.$baseline.'" font-family="Arial, sans-serif" font-size="'.$row['size'].'"'
+            $out[] = '<text x="'.$x.'" y="'.$row['baseline'].'" font-family="Arial, sans-serif" font-size="'.$row['size'].'"'
                 .($row['bold'] ? ' font-weight="bold"' : '').' text-anchor="middle" fill="#000000"'.$squeeze.'>'
                 .htmlspecialchars($row['text'], ENT_QUOTES | ENT_XML1)
                 .'</text>';
-
-            $top += $lineHeight;
         }
 
         $out[] = '</svg>';
