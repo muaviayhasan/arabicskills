@@ -17,9 +17,11 @@ use BaconQrCode\Encoder\ByteMatrix;
  * The PDF is written here rather than with a library: it is only squares and
  * lines of text. The squares are drawn as vectors, so the code prints sharp
  * at any size, and the text uses Helvetica, one of the fonts every PDF reader
- * has built in, so nothing is embedded. Helvetica covers English and Western
- * European letters, which is all the names on the cards use; anything else
- * prints as a question mark, and the SVG cards still show it.
+ * has built in, so nothing is embedded for English and Western European
+ * letters. A line with Arabic in it is put in the order it is read, Arabic
+ * right to left with its letters joined (see ArabicText), and its Arabic is
+ * drawn in Noto Sans Arabic, which is then embedded in the PDF. A character
+ * neither font has prints as a question mark, and the SVG cards still show it.
  *
  * A card comes in the units the SVG cards are drawn in, with the code as a
  * square across the top and the label rows under it.
@@ -46,6 +48,12 @@ class QrCardSheet
 
     private const POINTS_PER_MM = 72 / 25.4;
 
+    /** The embedded Arabic fonts, by the name the pages use for them, regular then bold. */
+    private const ARABIC_FONTS = [
+        'F3' => 'NotoSansArabic-Regular',
+        'F4' => 'NotoSansArabic-Bold',
+    ];
+
     /** Points per card unit for a card of the standard size. */
     private float $scale;
 
@@ -62,6 +70,9 @@ class QrCardSheet
     private int $onPage = 0;
 
     private int $cards = 0;
+
+    /** @var array<string, array<int, int>> the glyphs drawn from each Arabic font, each with the character it draws */
+    private array $arabicGlyphs = [];
 
     /**
      * @param  float  $cardWidth  the width of a card, in card units
@@ -154,13 +165,28 @@ class QrCardSheet
         $width = $this->number(self::PAGE_WIDTH * self::POINTS_PER_MM);
         $height = $this->number(self::PAGE_HEIGHT * self::POINTS_PER_MM);
 
+        // The footers go on first, as they may have Arabic in them too; then the Arabic fonts used, after the pages.
         foreach ($pages as $i => $drawing) {
-            $drawing .= $this->pageFooter($i + 1, $pageCount);
+            $pages[$i] = $drawing.$this->pageFooter($i + 1, $pageCount);
+        }
+
+        $fonts = $this->arabicFontObjects(6 + 2 * $pageCount);
+        $fontNames = '/F1 3 0 R /F2 4 0 R';
+
+        foreach ($fonts as $key => $fontObjects) {
+            $fontNames .= ' /'.$key.' '.array_key_first($fontObjects).' 0 R';
+        }
+
+        foreach ($pages as $i => $drawing) {
             $stream = gzcompress($drawing, 6);
 
             $objects[6 + 2 * $i] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '.$width.' '.$height.']'
-                .' /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '.(7 + 2 * $i).' 0 R >>';
+                .' /Resources << /Font << '.$fontNames.' >> >> /Contents '.(7 + 2 * $i).' 0 R >>';
             $objects[7 + 2 * $i] = '<< /Length '.strlen($stream).' /Filter /FlateDecode >>'."\nstream\n".$stream."\nendstream";
+        }
+
+        foreach ($fonts as $fontObjects) {
+            $objects += $fontObjects;
         }
 
         $pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
@@ -264,15 +290,12 @@ class QrCardSheet
         $ops = "0 g\n";
 
         foreach ($rows as $row) {
-            $text = $this->winAnsi((string) $row['text']);
-            $width = $this->textWidth($text, (bool) $row['bold']) * $row['size'] / 1000;
+            $runs = $this->runs((string) $row['text'], (bool) $row['bold']);
+            $width = array_sum(array_column($runs, 'width')) * $row['size'] / 1000;
             $squeeze = $width > $maxWidth ? $maxWidth / $width : 1;
             $x = $left + ($this->cardWidth - $width * $squeeze) / 2 * $scale;
 
-            $ops .= 'BT /'.($row['bold'] ? 'F2' : 'F1').' '.$this->number($row['size'] * $scale).' Tf '
-                .$this->number($squeeze * 100).' Tz '
-                .$this->number($x).' '.$this->number($top - $row['baseline'] * $scale).' Td '
-                .$this->literal($text)." Tj ET\n";
+            $ops .= $this->show($runs, $row['size'] * $scale, $squeeze, $x, $top - $row['baseline'] * $scale);
         }
 
         return $ops;
@@ -280,37 +303,188 @@ class QrCardSheet
 
     private function pageFooter(int $page, int $pages): string
     {
-        $text = $this->winAnsi(trim($this->footer.'  -  Page '.$page.' of '.$pages, ' -'));
+        $runs = $this->runs(trim($this->footer.'  -  Page '.$page.' of '.$pages, ' -'), false);
         $size = 7;
-        $width = $this->textWidth($text, false) * $size / 1000;
-        $x = (self::PAGE_WIDTH * self::POINTS_PER_MM - $width) / 2;
+        $width = array_sum(array_column($runs, 'width')) * $size / 1000;
+        $maxWidth = (self::PAGE_WIDTH - 2 * self::MARGIN_SIDE) * self::POINTS_PER_MM;
+        $squeeze = $width > $maxWidth ? $maxWidth / $width : 1;
+        $x = (self::PAGE_WIDTH * self::POINTS_PER_MM - $width * $squeeze) / 2;
         $y = 5 * self::POINTS_PER_MM;
 
-        return '0.4 g BT /F1 '.$size.' Tf 100 Tz '.$this->number($x).' '.$this->number($y).' Td '
-            .$this->literal($text)." Tj ET\n";
+        return '0.4 g '.$this->show($runs, $size, $squeeze, $x, $y);
     }
 
     /**
-     * Text in the fonts' own encoding, one byte a letter. A letter the fonts do not have becomes a question mark.
+     * A line of text as the pieces to draw, from left to right, each in one font: its name on the page, the
+     * characters in that font's encoding, and its width in thousandths of the font size. A line Helvetica can draw
+     * is one piece. Any other line is first put in the order it is read (see ArabicText), and what Helvetica lacks
+     * is drawn from the Arabic font, by glyph number, two bytes a glyph.
+     *
+     * @return list<array{font: string, codes: string, width: float}>
      */
-    private function winAnsi(string $text): string
+    private function runs(string $text, bool $bold): array
     {
-        $out = '';
+        $latin = $bold ? 'F2' : 'F1';
+        $codes = array_map(fn (string $char) => $this->winAnsiCode($char), mb_str_split($text));
 
-        foreach (mb_str_split($text) as $char) {
-            $code = mb_ord($char);
+        if (! in_array(null, $codes, true)) {
+            $bytes = implode('', $codes);
 
-            if ($code >= 32 && $code <= 126) {
-                $out .= $char;
+            return [['font' => $latin, 'codes' => $bytes, 'width' => $this->textWidth($bytes, $bold)]];
+        }
 
+        $arabic = $bold ? 'F4' : 'F3';
+        $runs = [];
+
+        foreach (ArabicText::visualOrder($text) as $character) {
+            $code = $this->winAnsiCode(mb_chr($character, 'UTF-8'));
+            $glyph = $code === null ? $this->arabicFont($arabic)->glyph($character) : null;
+
+            if ($glyph !== null) {
+                $font = $arabic;
+                $code = pack('n', $glyph);
+                $width = $this->arabicFont($arabic)->width($glyph);
+                $this->arabicGlyphs[$arabic][$glyph] = $character;
+            } else {
+                $font = $latin;
+                $code ??= '?';
+                $width = $this->textWidth($code, $bold);
+            }
+
+            $last = array_key_last($runs);
+
+            if ($last !== null && $runs[$last]['font'] === $font) {
+                $runs[$last]['codes'] .= $code;
+                $runs[$last]['width'] += $width;
+            } else {
+                $runs[] = ['font' => $font, 'codes' => $code, 'width' => $width];
+            }
+        }
+
+        return $runs;
+    }
+
+    /**
+     * Draws the pieces of a line one after another, starting at x, each squeezed to $squeeze of its width.
+     *
+     * @param  list<array{font: string, codes: string, width: float}>  $runs
+     */
+    private function show(array $runs, float $size, float $squeeze, float $x, float $y): string
+    {
+        $ops = '';
+
+        foreach ($runs as $run) {
+            $text = isset(self::ARABIC_FONTS[$run['font']])
+                ? '<'.strtoupper(bin2hex($run['codes'])).'>'
+                : $this->literal($run['codes']);
+
+            $ops .= 'BT /'.$run['font'].' '.$this->number($size).' Tf '.$this->number($squeeze * 100).' Tz '
+                .$this->number($x).' '.$this->number($y).' Td '.$text." Tj ET\n";
+
+            $x += $run['width'] * $size / 1000 * $squeeze;
+        }
+
+        return $ops;
+    }
+
+    private function arabicFont(string $key): TrueTypeFont
+    {
+        return TrueTypeFont::load(resource_path('fonts/'.self::ARABIC_FONTS[$key].'.ttf'));
+    }
+
+    /**
+     * The objects for each Arabic font the sheet used, numbered from $first: the font as the pages use it, the font
+     * itself, its description, the font file and the map from its glyphs back to text, so the text can be copied
+     * out. Only the widths of the glyphs used are given; the font file goes in whole, as it is already cut down.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private function arabicFontObjects(int $first): array
+    {
+        $fonts = [];
+        $number = $first;
+
+        foreach (self::ARABIC_FONTS as $key => $name) {
+            $glyphs = $this->arabicGlyphs[$key] ?? [];
+
+            if ($glyphs === []) {
                 continue;
             }
 
-            $converted = $code >= 32 ? @iconv('UTF-8', 'Windows-1252', $char) : false;
-            $out .= ($converted === false || $converted === '') ? '?' : $converted;
+            ksort($glyphs);
+            $font = $this->arabicFont($key);
+            $baseFont = '/QRCRD'.($key === 'F3' ? 'A' : 'B').'+'.$name;
+            $widths = '';
+
+            foreach ($glyphs as $glyph => $character) {
+                $widths .= $glyph.' ['.$font->width($glyph).'] ';
+            }
+
+            $file = gzcompress($font->data(), 6);
+            $toUnicode = gzcompress($this->toUnicode($glyphs), 6);
+            [$x0, $y0, $x1, $y1] = $font->box();
+
+            $fonts[$key] = [
+                $number => '<< /Type /Font /Subtype /Type0 /BaseFont '.$baseFont.' /Encoding /Identity-H'
+                    .' /DescendantFonts ['.($number + 1).' 0 R] /ToUnicode '.($number + 4).' 0 R >>',
+                $number + 1 => '<< /Type /Font /Subtype /CIDFontType2 /BaseFont '.$baseFont
+                    .' /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>'
+                    .' /FontDescriptor '.($number + 2).' 0 R /DW 1000 /W ['.trim($widths).'] /CIDToGIDMap /Identity >>',
+                $number + 2 => '<< /Type /FontDescriptor /FontName '.$baseFont.' /Flags 4'
+                    .' /FontBBox ['.$x0.' '.$y0.' '.$x1.' '.$y1.'] /ItalicAngle 0 /Ascent '.$font->ascent()
+                    .' /Descent '.$font->descent().' /CapHeight '.$font->capHeight().' /StemV '.$font->stemWidth()
+                    .' /FontFile2 '.($number + 3).' 0 R >>',
+                $number + 3 => '<< /Length '.strlen($file).' /Length1 '.strlen($font->data()).' /Filter /FlateDecode >>'
+                    ."\nstream\n".$file."\nendstream",
+                $number + 4 => '<< /Length '.strlen($toUnicode).' /Filter /FlateDecode >>'."\nstream\n".$toUnicode."\nendstream",
+            ];
+
+            $number += 5;
         }
 
-        return $out;
+        return $fonts;
+    }
+
+    /**
+     * The map from each glyph used back to the characters it stands for.
+     *
+     * @param  array<int, int>  $glyphs  the character each glyph draws, by glyph number
+     */
+    private function toUnicode(array $glyphs): string
+    {
+        $entries = [];
+
+        foreach ($glyphs as $glyph => $character) {
+            $text = implode('', array_map(fn (int $code) => mb_chr($code, 'UTF-8'), ArabicText::logical($character)));
+            $entries[] = sprintf('<%04X> <%s>', $glyph, strtoupper(bin2hex(mb_convert_encoding($text, 'UTF-16BE', 'UTF-8'))));
+        }
+
+        $map = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+            ."/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+            ."/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+            ."1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
+
+        foreach (array_chunk($entries, 100) as $chunk) {
+            $map .= count($chunk)." beginbfchar\n".implode("\n", $chunk)."\nendbfchar\n";
+        }
+
+        return $map."endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    }
+
+    /**
+     * The character in the fonts' own encoding, one byte, or null if Helvetica does not have it.
+     */
+    private function winAnsiCode(string $char): ?string
+    {
+        $code = mb_ord($char);
+
+        if ($code >= 32 && $code <= 126) {
+            return $char;
+        }
+
+        $converted = $code >= 32 ? @iconv('UTF-8', 'Windows-1252', $char) : false;
+
+        return ($converted === false || $converted === '') ? null : $converted;
     }
 
     /**
@@ -334,9 +508,19 @@ class QrCardSheet
         return '('.strtr($text, ['\\' => '\\\\', '(' => '\\(', ')' => '\\)']).')';
     }
 
+    /**
+     * Text for the document's details, such as its title: in the fonts' encoding where it can be, and otherwise as
+     * UTF-16, which PDF readers also take there.
+     */
     private function string(string $text): string
     {
-        return $this->literal($this->winAnsi($text));
+        $codes = array_map(fn (string $char) => $this->winAnsiCode($char), mb_str_split($text));
+
+        if (! in_array(null, $codes, true)) {
+            return $this->literal(implode('', $codes));
+        }
+
+        return '<FEFF'.strtoupper(bin2hex(mb_convert_encoding($text, 'UTF-16BE', 'UTF-8'))).'>';
     }
 
     private function number(float $value): string

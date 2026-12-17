@@ -9,6 +9,7 @@ use App\Models\Level;
 use App\Models\School;
 use App\Models\Section;
 use App\Models\Student;
+use App\Support\TrueTypeFont;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -129,6 +130,42 @@ class StudentQrPrintSheetTest extends TestCase
         $this->assertCount(count($this->names), $svgs, 'the cards are still there one by one');
         $this->assertStringStartsWith('%PDF-1.4', $entries[$pdfs[0]]);
         $this->assertStringEndsWith("%%EOF\n", $entries[$pdfs[0]]);
+        $this->assertStringNotContainsString('/FontFile2', $entries[$pdfs[0]], 'no font is embedded for English names');
+    }
+
+    public function test_arabic_names_print_in_arabic_with_their_letters_joined(): void
+    {
+        $this->section = Section::create(['grade_id' => $this->grade->id, 'school_id' => $this->school->id, 'name' => 'Print Sheet Ar']);
+
+        Student::create([
+            // Muhammad Ali.
+            'name' => "\u{0645}\u{062D}\u{0645}\u{062F} \u{0639}\u{0644}\u{064A}",
+            'school_id' => $this->school->id,
+            'grade_id' => $this->grade->id,
+            'level_id' => Level::query()->orderBy('number')->value('id'),
+            'section_id' => $this->section->id,
+            'registration' => 'QZ799',
+            'user_name' => 'AST880799',
+            'password' => 'pw199',
+            'year' => date('Y'),
+        ]);
+
+        $pdf = $this->printFile();
+        $this->assertWellFormed($pdf);
+        $this->assertStringContainsString('/BaseFont /QRCRDB+NotoSansArabic-Bold', $pdf);
+        $this->assertStringContainsString('/FontFile2', $pdf);
+
+        $page = $this->pages($pdf)[0];
+        $font = TrueTypeFont::load(resource_path('fonts/NotoSansArabic-Bold.ttf'));
+        $glyphs = fn (array $codes) => preg_quote('<'.implode('', array_map(fn (int $code) => sprintf('%04X', $font->glyph($code)), $codes)).'> Tj', '/');
+        $at = '[\d.]+ Tf [\d.]+ Tz [\d.]+ [\d.]+ Td ';
+
+        // Drawn left to right: Ali, a space, then Muhammad, each letter in its joined shape.
+        $this->assertMatchesRegularExpression(
+            '/BT \/F4 '.$at.$glyphs([0xFEF2, 0xFEE0, 0xFECB]).' ET\nBT \/F2 '.$at.'\( \) Tj ET\nBT \/F4 '.$at.$glyphs([0xFEAA, 0xFEE4, 0xFEA4, 0xFEE3]).' ET\n/',
+            $page,
+        );
+        $this->assertStringNotContainsString('?', $page);
     }
 
     public function test_the_print_file_has_nine_cards_to_an_a4_page_in_name_order(): void
@@ -165,8 +202,16 @@ class StudentQrPrintSheetTest extends TestCase
 
     public function test_the_print_file_is_a_well_formed_pdf(): void
     {
-        $pdf = $this->download()[$this->folder().'/A4 print - '.str_replace('/', ' ', $this->folder()).'.pdf'];
+        $this->assertWellFormed($this->printFile());
+    }
 
+    private function printFile(): string
+    {
+        return $this->download()[$this->folder().'/A4 print - '.str_replace('/', ' ', $this->folder()).'.pdf'];
+    }
+
+    private function assertWellFormed(string $pdf): void
+    {
         // Every object sits where the cross-reference table says, so readers open it without repairing it.
         $this->assertSame(1, preg_match('/startxref\n(\d+)\n%%EOF\n$/', $pdf, $start));
         $xref = (int) $start[1];
@@ -183,8 +228,8 @@ class StudentQrPrintSheetTest extends TestCase
             $this->assertStringStartsWith(($number + 1).' 0 obj', substr($pdf, $offset, 20));
         }
 
-        // Each page's drawing is exactly as long as it says.
-        preg_match_all('/<< \/Length (\d+) \/Filter \/FlateDecode >>\nstream\n/', $pdf, $lengths, PREG_OFFSET_CAPTURE);
+        // Each page's drawing, and each embedded font, is exactly as long as it says.
+        preg_match_all('/<< \/Length (\d+)(?: \/Length1 \d+)? \/Filter \/FlateDecode >>\nstream\n/', $pdf, $lengths, PREG_OFFSET_CAPTURE);
         foreach ($lengths[1] as $i => [$length]) {
             $start = $lengths[0][$i][1] + strlen($lengths[0][$i][0]);
             $this->assertSame("\nendstream", substr($pdf, $start + (int) $length, 10));
