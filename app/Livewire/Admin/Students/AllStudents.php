@@ -9,11 +9,13 @@ use App\Models\Level;
 use App\Models\School;
 use App\Models\Section;
 use App\Models\Student;
+use App\Support\QrAnswerSheet;
 use App\Support\QrCardSheet;
 use BaconQrCode\Common\ErrorCorrectionLevel;
 use BaconQrCode\Encoder\Encoder;
 use BaconQrCode\Encoder\QrCode as EncodedQrCode;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -36,6 +38,21 @@ class AllStudents extends Component
 
     /** The blank margin round the code, in squares. */
     private const QR_QUIET_MODULES = 2;
+
+    /** What the answer sheets say across their top, as on the school's own paper. */
+    private const ANSWER_SHEET_TITLE = 'AST Assessment Benchmark';
+
+    private const ANSWER_SHEET_INSTRUCTIONS = [
+        'Writing Expression',
+        '40 Minutes',
+        'You may use a pencil for this practice test.',
+        'Scan the QR code provided to access the questions.',
+        'This is the main answer sheet. You may ask for additional sheets if needed.',
+        'Any additional sheets must be stapled or attached to the main sheet.',
+    ];
+
+    /** The logo on the answer sheets, under public/. */
+    private const ANSWER_SHEET_LOGO = 'includes/images/logo.png';
 
     protected $paginationTheme = 'bootstrap';
 
@@ -433,15 +450,7 @@ class AllStudents extends Component
             ."Count: {$students->count()}\n"
         );
 
-        // A class at a time, and by name within it, so each class's print sheet comes out in the order a
-        // teacher hands the cards round.
-        $entries = $students
-            ->map(fn (Student $student) => ['student' => $student, 'path' => $this->buildStudentZipEntryPath($student)])
-            ->sortBy([
-                fn (array $a, array $b) => strnatcasecmp(Str::beforeLast($a['path'], '/'), Str::beforeLast($b['path'], '/')),
-                fn (array $a, array $b) => strnatcasecmp((string) $a['student']->name, (string) $b['student']->name)
-                    ?: strnatcasecmp((string) $a['student']->user_name, (string) $b['student']->user_name),
-            ]);
+        $entries = $this->inPrintOrder($students);
 
         // Every card keeps the same room for its label, so a card with nothing on it has the size all of them
         // are laid out at.
@@ -466,13 +475,7 @@ class AllStudents extends Component
                 );
             }
 
-            $url = URL::temporarySignedRoute(
-                'student.qr-login',
-                now()->addDays(30),
-                ['student' => $student->id]
-            );
-
-            $card = $this->labeledQrCard($url, $this->buildStudentQrLabelLines($student));
+            $card = $this->labeledQrCard($this->qrLoginUrl($student), $this->buildStudentQrLabelLines($student));
 
             $zip->addFromString($zipEntryPath, $this->qrCardSvg($card));
             $sheet->add($card['qr']->getMatrix(), self::QR_QUIET_MODULES, $card['rows'], $card['height']);
@@ -490,6 +493,100 @@ class AllStudents extends Component
         $downloadName = implode('_', $downloadNameParts).'.zip';
 
         return response()->download($zipPath, $downloadName)->deleteFileAfterSend(true);
+    }
+
+    /**
+     * One A4 answer sheet per student in the current filters, as one PDF to print: the paper's title and
+     * instructions, the logo, and the student's own QR login code and details across the top, ruled lines below.
+     * In the same order as the QR cards, a class at a time and by name within it.
+     */
+    public function downloadAnswerSheets()
+    {
+        set_time_limit(0);
+
+        $students = $this->LoadStudents()->get([
+            'id',
+            'name',
+            'user_name',
+            'password',
+            'school_id',
+            'grade_id',
+            'level_id',
+            'section_id',
+        ]);
+
+        if ($students->isEmpty()) {
+            $this->dispatch('swal:toast', title: 'No students match the current filters.', icon: 'warning');
+
+            return;
+        }
+
+        $schoolName = $this->school_id ? School::whereKey($this->school_id)->value('name') : null;
+
+        $sheet = new QrAnswerSheet(
+            public_path(self::ANSWER_SHEET_LOGO),
+            self::ANSWER_SHEET_TITLE,
+            self::ANSWER_SHEET_INSTRUCTIONS,
+            implode(' - ', array_filter(['Answer sheets', $schoolName])),
+        );
+
+        foreach ($this->inPrintOrder($students) as ['student' => $student]) {
+            $sheet->add(
+                $this->encodeQr($this->qrLoginUrl($student))->getMatrix(),
+                self::QR_QUIET_MODULES,
+                $this->buildStudentQrLabelLines($student),
+            );
+        }
+
+        $path = storage_path('app/tmp/answer_sheets_'.Str::uuid().'.pdf');
+        if (! is_dir(dirname($path))) {
+            mkdir(dirname($path), 0775, true);
+        }
+
+        file_put_contents($path, $sheet->toPdf());
+
+        $downloadName = implode('_', array_filter([
+            'answer_sheets',
+            $schoolName ? $this->safeFileName($schoolName) : null,
+            now()->format('Y-m-d_H-i'),
+        ])).'.pdf';
+
+        return response()->download($path, $downloadName, ['Content-Type' => 'application/pdf'])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * The students a class at a time, and by name within it, so printed cards and sheets come out in the order a
+     * teacher hands them round. Each comes with the path of its card in the QR download, whose folder is its class.
+     *
+     * @return Collection<int, array{student: Student, path: string}>
+     */
+    protected function inPrintOrder(Collection $students): Collection
+    {
+        return $students
+            ->map(fn (Student $student) => ['student' => $student, 'path' => $this->buildStudentZipEntryPath($student)])
+            ->sortBy([
+                fn (array $a, array $b) => strnatcasecmp(Str::beforeLast($a['path'], '/'), Str::beforeLast($b['path'], '/')),
+                fn (array $a, array $b) => strnatcasecmp((string) $a['student']->name, (string) $b['student']->name)
+                    ?: strnatcasecmp((string) $a['student']->user_name, (string) $b['student']->user_name),
+            ])
+            ->values();
+    }
+
+    /**
+     * The link a student's QR code opens, which logs them in. It works for 30 days.
+     */
+    protected function qrLoginUrl(Student $student): string
+    {
+        return URL::temporarySignedRoute('student.qr-login', now()->addDays(30), ['student' => $student->id]);
+    }
+
+    /**
+     * The QR code's squares for a link, encoded as QrCode::generate() would, so every card, print sheet and answer
+     * sheet draws the same squares.
+     */
+    protected function encodeQr(string $url): EncodedQrCode
+    {
+        return Encoder::encode($url, ErrorCorrectionLevel::M(), Encoder::DEFAULT_BYTE_MODE_ECODING);
     }
 
     protected function LoadStudents()
@@ -630,14 +727,8 @@ class AllStudents extends Component
 
     public function getStudentQrSvg(Student $student): string
     {
-        $url = URL::temporarySignedRoute(
-            'student.qr-login',
-            now()->addDays(30),
-            ['student' => $student->id]
-        );
-
         return $this->generateLabeledQrSvg(
-            $url,
+            $this->qrLoginUrl($student),
             $this->buildStudentQrLabelLines($student)
         );
     }
@@ -670,8 +761,8 @@ class AllStudents extends Component
         $padding = self::QR_CARD_PADDING;
         $maxWidth = $qrSize - ($padding * 2);
 
-        // Encoded once here, as QrCode::generate() would, so the SVG and the print sheet draw the same squares.
-        $qr = Encoder::encode($url, ErrorCorrectionLevel::M(), Encoder::DEFAULT_BYTE_MODE_ECODING);
+        // Encoded once here, so the SVG and the print sheet draw the same squares.
+        $qr = $this->encodeQr($url);
 
         $cleanLines = [];
         foreach ($lines as $line) {

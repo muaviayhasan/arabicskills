@@ -128,6 +128,16 @@
                 Preparing...
             </span>
         </button>
+        <button type="button" class="btn btn-info" wire:click="downloadAnswerSheets" wire:loading.attr="disabled"
+            title="One A4 answer sheet for each student in the list, with their own QR code, as one PDF">
+            <span wire:loading.remove wire:target="downloadAnswerSheets">
+                <i class='bx bxs-file-pdf align-middle'></i> Download Answer Sheets
+            </span>
+            <span wire:loading wire:target="downloadAnswerSheets">
+                <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                Preparing...
+            </span>
+        </button>
         <a href="{{ route('admin.import-students') }}" class="btn btn-secondary">
             <i class='bx bx-spreadsheet align-middle'></i> Import
         </a>
