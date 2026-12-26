@@ -1,9 +1,10 @@
-name: Deploy to Hostinger Production
+name: Deploy to the old Hostinger shared host (manual only)
 
+# The site moved to the VPS on 2026-12-24, and this deploys to the shared host
+# it left, so it no longer runs on a push to main. It only runs if started by
+# hand from the Actions tab.
 on:
-  push:
-    branches:
-      - main  # trigger only on main branch
+  workflow_dispatch:
 
 jobs:
   deploy:
