@@ -52,11 +52,12 @@ class QrAnswerSheet
     /**
      * The logo's box, in millimetres: between the instructions and the code, from the top of the code down to about
      * the end of the text under it, as on the school's sample sheet. The logo is fitted inside, kept in shape and
-     * centred, so the tall AST logo with the children under it is 31mm wide and about 36mm high.
+     * centred, so the tall AST logo with the children under it is 36mm wide and about 42mm high, 3mm clear of the
+     * instructions on its left and of the code on its right.
      */
-    private const LOGO_LEFT = 123;
+    private const LOGO_LEFT = 121;
 
-    private const LOGO_WIDTH = 31;
+    private const LOGO_WIDTH = 36;
 
     private const LOGO_HEIGHT = 46;
 
