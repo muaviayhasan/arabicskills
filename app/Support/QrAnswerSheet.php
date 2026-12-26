@@ -49,12 +49,16 @@ class QrAnswerSheet
 
     private const INSTRUCTION_SPACING = 5.6;
 
-    /** The logo's box, in millimetres: it is fitted inside, kept in shape and centred. */
-    private const LOGO_LEFT = 120;
+    /**
+     * The logo's box, in millimetres: between the instructions and the code, as tall as the code, with its top level
+     * with the code's. The logo is fitted inside, kept in shape and centred, so a wide logo sits beside the middle
+     * of the code.
+     */
+    private const LOGO_LEFT = 121;
 
-    private const LOGO_WIDTH = 28;
+    private const LOGO_WIDTH = 36;
 
-    private const LOGO_HEIGHT = 43;
+    private const LOGO_HEIGHT = 28;
 
     /** The column the code and its text are centred in, in millimetres. */
     private const QR_COLUMN_LEFT = 150;

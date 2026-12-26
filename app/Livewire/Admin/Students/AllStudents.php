@@ -51,8 +51,8 @@ class AllStudents extends Component
         'Any additional sheets must be stapled or attached to the main sheet.',
     ];
 
-    /** The logo on the answer sheets, under public/. */
-    private const ANSWER_SHEET_LOGO = 'includes/images/logo.png';
+    /** The logo on the answer sheets, under public/: a JPEG goes into the PDF as it is, with nothing to decode. */
+    private const ANSWER_SHEET_LOGO = 'includes/images/ast-standardized-test-logo.jpg';
 
     protected $paginationTheme = 'bootstrap';
 
