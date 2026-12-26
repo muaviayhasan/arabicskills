@@ -50,15 +50,15 @@ class QrAnswerSheet
     private const INSTRUCTION_SPACING = 5.6;
 
     /**
-     * The logo's box, in millimetres: between the instructions and the code, as tall as the code, with its top level
-     * with the code's. The logo is fitted inside, kept in shape and centred, so a wide logo sits beside the middle
-     * of the code.
+     * The logo's box, in millimetres: between the instructions and the code, from the top of the code down to about
+     * the end of the text under it, as on the school's sample sheet. The logo is fitted inside, kept in shape and
+     * centred, so the tall AST logo with the children under it is 31mm wide and about 36mm high.
      */
-    private const LOGO_LEFT = 121;
+    private const LOGO_LEFT = 123;
 
-    private const LOGO_WIDTH = 36;
+    private const LOGO_WIDTH = 31;
 
-    private const LOGO_HEIGHT = 28;
+    private const LOGO_HEIGHT = 46;
 
     /** The column the code and its text are centred in, in millimetres. */
     private const QR_COLUMN_LEFT = 150;
